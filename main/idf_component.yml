@@ -1,0 +1,6 @@
+dependencies:
+  # 用 registry 官方 esp-sr 2.6.0（按新 IDF 构建，适配 IDF 6.0.2）。
+  # 它的配套 esp-dsp / esp-dl / cjson 会被自动解析拉取，这里不用手写，
+  # 避免版本冲突。
+  espressif/esp-sr: ^2.6.0
+  espressif/esp-tflite-micro: '*'

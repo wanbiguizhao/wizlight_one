@@ -1,0 +1,15 @@
+menu "WizLight WiFi"
+
+# 留空 = 不提供兜底凭据，首启用串口 `wifi set <ssid> <password>` 或 Web 设置。
+# 刻意不在默认值里写真实 SSID/密码：这两个字段会进入 sdkconfig 与 git 历史，
+# 一旦推到远程就等同于公开。需要本地兜底时，改 sdkconfig 即可（不要提交）。
+
+config WIFI_SSID
+    string "WiFi SSID (first-boot fallback)"
+    default ""
+
+config WIFI_PASSWORD
+    string "WiFi Password (first-boot fallback)"
+    default ""
+
+endmenu

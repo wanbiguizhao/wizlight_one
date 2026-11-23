@@ -1,0 +1,47 @@
+# =============================================================================
+# wizlight_one — 基线仓库忽略清单
+#
+# 原则：仓库里只放“人写的、能重建固件”的源码与配置。
+# 下面每一类都能从源码 / 组件管理器 / 上游仓库 / 官方模型页重新得到，
+# 因此不进基线提交。范围说明见 docs/baseline.md。
+# =============================================================================
+
+# ---- ESP-IDF 构建产物（约 395 MB，可重建）---------------------------------
+/build/
+/build*/
+/CMakeFiles/
+compile_commands.json
+sdkconfig.old
+sdkconfig.bak
+*.ninja
+.ninja_deps
+.ninja_log
+
+# ---- 组件管理器拉取的依赖（约 409 MB）-------------------------------------
+# 由 main/idf_component.yml + dependencies.lock 重建：idf.py build 会自动拉取
+# espressif/esp-sr 2.6.0、esp-tflite-micro、esp-dsp/esp-dl、cJSON 等。
+/managed_components/
+
+# ---- 上游参考源码（仅对照，不参与 IDF 编译）-------------------------------
+# components/ncnn/README.md 已写明：根目录 ncnn/ 与 sherpa-ncnn/ 是完整上游
+# 源码，只作参考与同步来源；真正参与编译的是 components/ncnn/ 与
+# components/sherpa_ncnn/，那两个目录要入库。
+/ncnn/
+/sherpa-ncnn/
+
+# ---- 模型二进制（约 24 MB，从官方发布页下载）------------------------------
+# model/sherpa-ncnn-streaming-zipformer-zh-14M-2023-02-23 来自
+# k2-fsa/sherpa-ncnn 的 release（apache-2.0），不入库；需要时重新下载即可。
+/model/
+
+# ---- 嵌套的上游 git 元数据 -------------------------------------------------
+# components/ncnn/.git 是 Tencent/ncnn 的完整历史（约 136 MB），与固件基线
+# 无关，已改名为 .git-upstream 保留在本机，不纳入提交。
+components/ncnn/.git-upstream/
+
+# ---- 编辑器 / 系统 / Python 缓存 -------------------------------------------
+__pycache__/
+*.py[cod]
+*.log
+Thumbs.db
+.DS_Store

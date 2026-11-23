@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiZ Light 控制台</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --fg:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --bad:#ef4444; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--fg); font-family:"Segoe UI",system-ui,"Microsoft YaHei",sans-serif; min-height:100vh; }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px 20px;
+           background:var(--card); border-bottom:1px solid #334155; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:18px; }
+  .stats { margin-left:auto; display:flex; gap:14px; font-size:13px; color:var(--muted); }
+  .stats b { color:var(--fg); }
+  button { background:#334155; color:var(--fg); border:none; border-radius:8px; padding:7px 14px;
+           cursor:pointer; font-size:13px; }
+  button:hover { background:#475569; }
+  button.primary { background:var(--accent); color:#082f49; font-weight:600; }
+  button.danger:hover { background:var(--bad); color:#fff; }
+  main { padding:20px; max-width:1200px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid #334155; border-radius:12px; padding:16px; }
+  .card.offline { opacity:.6; }
+  .card-head { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--bad); flex:none; }
+  .dot.on { background:var(--ok); }
+  .card-title { font-weight:600; font-size:15px; }
+  .card-ip { font-size:12px; color:var(--muted); }
+  .room-badge { background:#334155; color:var(--accent); border-radius:6px; padding:2px 8px; font-size:12px; }
+  .card-actions { margin-left:auto; display:flex; gap:6px; }
+  .card-actions button { padding:5px 9px; font-size:12px; }
+  .row { display:flex; align-items:center; gap:10px; margin:10px 0; }
+  .row label { font-size:13px; color:var(--muted); width:64px; flex:none; }
+  input[type=range] { flex:1; accent-color:var(--accent); }
+  .value { width:44px; text-align:right; font-size:12px; color:var(--muted); }
+  .presets { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .presets button { font-size:12px; padding:5px 10px; }
+  /* 开关 */
+  .switch { position:relative; width:46px; height:24px; flex:none; }
+  .switch input { display:none; }
+  .slider { position:absolute; inset:0; background:#475569; border-radius:24px; transition:.2s; }
+  .slider:before { content:""; position:absolute; width:18px; height:18px; left:3px; top:3px;
+                   background:#fff; border-radius:50%; transition:.2s; }
+  .switch input:checked + .slider { background:var(--accent); }
+  .switch input:checked + .slider:before { transform:translateX(22px); }
+  /* 弹窗 */
+  .modal-mask { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:flex-start;
+                justify-content:center; padding:40px 16px; z-index:20; overflow:auto; }
+  .modal-mask.show { display:flex; }
+  .modal { background:var(--card); border-radius:12px; padding:20px; width:100%; max-width:560px; }
+  .modal h2 { font-size:16px; margin-bottom:14px; }
+  .modal label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  .modal input[type=text], .modal input[type=password] { width:100%; padding:8px 10px; border-radius:8px;
+           border:1px solid #334155; background:#0f172a; color:var(--fg); font-size:14px; }
+  .modal .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:16px; }
+  .modal .row { margin:6px 0; }
+  .disc-list { max-height:340px; overflow:auto; }
+  .disc-item { display:flex; align-items:center; gap:10px; padding:8px 6px; border-bottom:1px solid #1e293b; }
+  .disc-item .ip { font-weight:600; }
+  .disc-item .meta { font-size:12px; color:var(--muted); }
+  .empty { color:var(--muted); text-align:center; padding:30px 0; font-size:13px; }
+  .toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:#334155;
+           color:var(--fg); padding:10px 18px; border-radius:8px; font-size:13px; opacity:0;
+           transition:opacity .3s; pointer-events:none; z-index:40; }
+  .toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>💡 WiZ Light 控制台</h1>
+  <div class="stats">
+    <span>共 <b id="st-count">0</b> 盏</span>
+    <span>在线 <b id="st-online">0</b></span>
+    <span>本机 <b id="st-ip">-</b></span>
+    <span>语音 <b id="st-voice">-</b></span>
+  </div>
+  <button class="primary" onclick="openDiscover()">发现设备</button>
+  <button onclick="openSettings()">设置</button>
+  <button onclick="refresh()">刷新</button>
+</header>
+<main>
+  <div class="grid" id="grid"></div>
+</main>
+
+<!-- 发现弹窗 -->
+<div class="modal-mask" id="discMask">
+  <div class="modal">
+    <h2>发现 WiZ 灯</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:10px">广播扫描约 3 秒，点击"添加"入库。</p>
+    <div class="disc-list" id="discList"></div>
+    <div class="actions">
+      <button onclick="closeModal('discMask')">关闭</button>
+      <button class="primary" onclick="runDiscover()">重新扫描</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置弹窗 -->
+<div class="modal-mask" id="setMask">
+  <div class="modal">
+    <h2>设置</h2>
+    <label>WiFi SSID</label>
+    <input type="text" id="set-ssid" placeholder="路由器 SSID">
+    <label>WiFi 密码</label>
+    <input type="password" id="set-pass" placeholder="留空表示不修改（改密码建议用串口 wifi set）">
+    <div class="row">
+      <label style="width:auto">启用语音控制</label>
+      <input type="checkbox" id="set-voice" style="width:18px;height:18px">
+    </div>
+    <p style="font-size:12px;color:var(--muted);margin-top:6px">WiFi/语音配置保存后设备将自动重启生效。</p>
+    <div class="actions">
+      <button onclick="closeModal('setMask')">取消</button>
+      <button class="primary" onclick="saveSettings()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 编辑弹窗 -->
+<div class="modal-mask" id="editMask">
+  <div class="modal">
+    <h2>编辑灯</h2>
+    <label>名称</label>
+    <input type="text" id="edit-name" placeholder="如：餐厅吊灯">
+    <label>房间（语音用，建议拼音如 can ting）</label>
+    <input type="text" id="edit-room" placeholder="如：can ting">
+    <div class="actions">
+      <button onclick="closeModal('editMask')">取消</button>
+      <button class="primary" onclick="saveEdit()">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const PRESETS = ["daylight","white","cool","warm","night","reading","off"];
+const PRESET_CN = { daylight:"日光", white:"白光", cool:"冷光", warm:"暖光", night:"夜灯", reading:"阅读", off:"关闭" };
+let editIp = null;
+
+async function api(path, opts){
+  const r = await fetch(path, opts);
+  return r.json();
+}
+function toast(msg){
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  setTimeout(()=>t.classList.remove("show"), 1800);
+}
+function esc(s){ return (s||"").replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function closeModal(id){ document.getElementById(id).classList.remove("show"); }
+
+async function refresh(){
+  try {
+    const d = await api("/api/lights");
+    const st = await api("/api/status");
+    const grid = document.getElementById("grid");
+    grid.innerHTML = "";
+    const lights = d.lights || [];
+    let online = 0;
+    for (const L of lights) if (L.online) online++;
+    document.getElementById("st-count").textContent = lights.length;
+    document.getElementById("st-online").textContent = online;
+    document.getElementById("st-ip").textContent = st.ip || "-";
+    document.getElementById("st-voice").textContent = st.voice_enable ? "开" : "关";
+
+    if (!lights.length){
+      grid.innerHTML = '<div class="empty">尚未添加灯。点右上角"发现设备"扫描，或先在设置里配置 WiFi。</div>';
+      return;
+    }
+    for (const L of lights) grid.appendChild(card(L));
+  } catch(e){ toast("刷新失败：" + e.message); }
+}
+
+function card(L){
+  const el = document.createElement("div");
+  el.className = "card" + (L.online ? "" : " offline");
+  el.dataset.ip = L.ip;
+  el.innerHTML = `
+    <div class="card-head">
+      <span class="dot ${L.online?'on':''}"></span>
+      <div>
+        <div class="card-title">${esc(L.name) || "未命名"}</div>
+        <div class="card-ip">${L.ip}</div>
+      </div>
+      ${L.room ? `<span class="room-badge">${esc(L.room)}</span>` : ""}
+      <div class="card-actions">
+        <button onclick="openEdit('${L.ip}','${esc(L.name||"")}','${esc(L.room||"")}')">编辑</button>
+        <button class="danger" onclick="del('${L.ip}')">删除</button>
+      </div>
+    </div>
+    <div class="row">
+      <label>开关</label>
+      <label class="switch"><input type="checkbox" ${L.online && L.state ? "checked" : ""} ${L.online?"":"disabled"} onchange="toggle('${L.ip}', this.checked)"><span class="slider"></span></label>
+      <span class="value">${L.online ? (L.state?"开":"关") : "离线"}</span>
+    </div>
+    <div class="row">
+      <label>亮度</label>
+      <input type="range" min="1" max="100" value="${L.online?L.dimming:0}" ${L.online?"":"disabled"} oninput="setDim(this,'${L.ip}',event)">
+      <span class="value">${L.online?L.dimming:0}%</span>
+    </div>
+    <div class="row">
+      <label>色温</label>
+      <input type="range" min="2200" max="6500" step="100" value="${L.online?L.temp:4000}" ${L.online?"":"disabled"} oninput="setTemp(this,'${L.ip}',event)">
+      <span class="value">${L.online?L.temp:0}K</span>
+    </div>
+    <div class="presets">
+      ${PRESETS.map(k=>`<button ${L.online?"":"disabled"} onclick="setPreset('${L.ip}','${k}')">${PRESET_CN[k]}</button>`).join("")}
+    </div>`;
+  return el;
+}
+
+async function toggle(ip, on){ await api(`/api/lights/${ip}/${on?'on':'off'}`, {method:"POST"}); refresh(); }
+let dimTimer = {};
+function setDim(el, ip, ev){
+  el.parentElement.querySelector(".value").textContent = el.value + "%";
+  clearTimeout(dimTimer[ip]);
+  dimTimer[ip] = setTimeout(async ()=>{
+    await api(`/api/lights/${ip}/dimming`, {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({value: parseInt(el.value)})});
+  }, 200);
+}
+let tempTimer = {};
+function setTemp(el, ip, ev){
+  el.parentElement.querySelector(".value").textContent = el.value + "K";
+  clearTimeout(tempTimer[ip]);
+  tempTimer[ip] = setTimeout(async ()=>{
+    await api(`/api/lights/${ip}/temp`, {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({value: parseInt(el.value)})});
+  }, 200);
+}
+async function setPreset(ip, key){
+  await api(`/api/lights/${ip}/preset`, {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({key})});
+  refresh();
+}
+
+function openEdit(ip, name, room){
+  editIp = ip;
+  document.getElementById("edit-name").value = name;
+  document.getElementById("edit-room").value = room;
+  document.getElementById("editMask").classList.add("show");
+}
+async function saveEdit(){
+  await api(`/api/config/lights/${editIp}`, {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({name:document.getElementById("edit-name").value,
+                          room:document.getElementById("edit-room").value})});
+  closeModal("editMask"); toast("已保存"); refresh();
+}
+async function del(ip){
+  if (!confirm("确定删除 " + ip + " 吗？")) return;
+  await api(`/api/config/lights/${ip}/remove`, {method:"POST"});
+  toast("已删除"); refresh();
+}
+
+async function runDiscover(){
+  const list = document.getElementById("discList");
+  list.innerHTML = '<div class="empty">正在扫描…</div>';
+  const d = await api("/api/discover");
+  const f = d.lights || [];
+  if (!f.length){ list.innerHTML = '<div class="empty">未发现灯。请确认灯已通电、与设备在同一网段。</div>'; return; }
+  list.innerHTML = "";
+  for (const L of f){
+    const row = document.createElement("div");
+    row.className = "disc-item";
+    row.innerHTML = `
+      <span class="dot ${L.added?'on':''}"></span>
+      <div style="flex:1">
+        <div class="ip">${esc(L.name) || L.ip}</div>
+        <div class="meta">${L.ip} · MAC ${esc(L.mac||"-")} · RSSI ${L.rssi}</div>
+      </div>
+      <button ${L.added?"disabled":""} onclick="addFound('${L.ip}','${esc(L.mac||"")}','${esc(L.name||"")}')">
+        ${L.added?"已添加":"添加"}</button>`;
+    list.appendChild(row);
+  }
+}
+function openDiscover(){
+  document.getElementById("discMask").classList.add("show");
+  runDiscover();
+}
+async function addFound(ip, mac, name){
+  const room = prompt("为 " + ip + " 设置房间（语音用，拼音如 can ting）：", "can ting");
+  await api("/api/config/lights/add", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ip, mac, name: name||ip, room: room||""})});
+  toast("已添加"); runDiscover(); refresh();
+}
+
+async function openSettings(){
+  const d = await api("/api/config");
+  const sys = d.sys || {};
+  document.getElementById("set-ssid").value = sys.ssid || "";
+  document.getElementById("set-pass").value = "";
+  document.getElementById("set-voice").checked = !!sys.voice_enable;
+  document.getElementById("setMask").classList.add("show");
+}
+async function saveSettings(){
+  const body = {ssid:document.getElementById("set-ssid").value,
+                password:document.getElementById("set-pass").value,
+                voice_enable:document.getElementById("set-voice").checked};
+  const d = await api("/api/config/sys", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+  if (d.ok){ toast("已保存，设备即将重启…"); setTimeout(()=>location.reload(), 1500); }
+  else toast("保存失败");
+}
+
+refresh();
+setInterval(refresh, 20000);
+</script>
+</body>
+</html>
