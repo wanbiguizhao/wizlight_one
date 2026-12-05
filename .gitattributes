@@ -1,0 +1,16 @@
+# 行尾与二进制策略。
+# * text=auto：仓库里统一存 LF，检出时按平台转换（Windows 上 autocrlf=true 会出 CRLF）。
+# 不用 "eol=lf" 强制，避免首次加规则时把上游 ncnn 的两千多个文件全部重写成一次大 diff。
+* text=auto
+
+# 二进制：不参与行尾转换、不做文本 diff
+*.bin   binary
+*.wav   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.pdf   binary
+
+# ncnn 的 param 是纯文本，按文本处理方便 review
+*.param text
+*.csv   text
