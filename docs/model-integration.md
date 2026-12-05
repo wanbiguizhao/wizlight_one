@@ -1,4 +1,4 @@
-# 深度学习控灯接入设计（基线 dd4fbec 之后）
+# 深度学习控灯接入设计（基线 baseline-2026-11-23 之后）
 
 目标：把「WakeNet 唤醒 → MultiNet 固定指令表」中的**固定指令表**这一段，换成
 `wizlight_one_data/pipeline` 训出来的 **DS-CNN 三头分类模型**，其余链路（`light_mgr → wiz_udp`、
