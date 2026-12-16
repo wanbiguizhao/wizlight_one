@@ -43,6 +43,8 @@ static const struct { const char *cn; const char *py; } s_room_py[] = {
 static const struct { const char *ph; light_action_t act; } s_global[] = {
     { "da kai deng",       LIGHT_ACT_ON },
     { "guan bi deng",      LIGHT_ACT_OFF },
+    { "kai deng",       LIGHT_ACT_ON },
+    { "guan deng",    LIGHT_ACT_OFF },
     { "guan diao deng",    LIGHT_ACT_OFF },
     { "quan bu kai deng",  LIGHT_ACT_ON },
     { "quan bu guan deng", LIGHT_ACT_OFF },
