@@ -241,17 +241,25 @@ void app_main(void)
                     if (st == ESP_MN_STATE_DETECTED) {
                         esp_mn_results_t *r = multinet->get_results(mn_data);
                         ESP_LOGI(TAG, ">>> Command: '%s' (id=%d)", r->string, r->command_id[0]);
+                        bool ok = false;
                         if (r->num > 0) {
                             vc_entry_t e;
                             if (vc_map(r->command_id[0], &e)) {
                                 if (wifi_app_is_connected()) {
                                     ESP_LOGI(TAG, "apply room='%s' act=%d arg=%d",
                                              e.room, e.act, e.arg);
-                                    light_mgr_apply_room(e.room[0] ? e.room : NULL,
-                                                         e.act, e.arg, NULL);
-                                    led_set_red();          /* 执行反馈 */
-                                    vTaskDelay(600 / portTICK_PERIOD_MS);
-                                    led_off();
+                                    esp_err_t aerr = ESP_OK;
+                                    if (e.room[0]) {
+                                        aerr = light_mgr_apply_room(e.room, e.act, e.arg, NULL);
+                                    } else {
+                                        for (const char *const *gr = vc_global_rooms(); *gr; gr++) {
+                                            esp_err_t r2 = light_mgr_apply_room(*gr, e.act, e.arg, NULL);
+                                            if (r2 != ESP_OK) aerr = r2;
+                                        }
+                                    }
+                                    ok = (aerr == ESP_OK);
+                                    if (!ok)
+                                        ESP_LOGW(TAG, "apply failed: %s", esp_err_to_name(aerr));
                                 } else {
                                     ESP_LOGW(TAG, "WiFi not connected; cannot control lights");
                                 }
@@ -259,11 +267,14 @@ void app_main(void)
                                 ESP_LOGW(TAG, "unknown command id %d", r->command_id[0]);
                             }
                         }
-                        led_off();
-                        s_cmd_mode = false;
+                        if (ok) led_set_red(); else led_set_blue();   /* 成功红 / 失败蓝 */
+                        vTaskDelay(600 / portTICK_PERIOD_MS);
+                        /* 保持命令模式：无需二次唤醒，直接说下一条指令；
+                         * 直到命令窗口超时（TIMEOUT）才回到唤醒监听 */
+                        led_set_green();
                         multinet->clean(mn_data);
                         s_mn_filled = 0;
-                        ESP_LOGI(TAG, "Listening for wake word again...");
+                        ESP_LOGI(TAG, "Say next command (no wake word needed)...");
                     } else if (st == ESP_MN_STATE_TIMEOUT) {
                         ESP_LOGI(TAG, "No command. Back to wake word.");
                         led_off();

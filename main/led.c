@@ -1,4 +1,5 @@
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "driver/gpio.h"
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
@@ -80,6 +81,21 @@ void led_set_red(void)
 #else
     /* 普通绿 LED 无法变红，退化为点亮（占位） */
     gpio_set_level(PIN_LED_GREEN, 1);
+#endif
+}
+
+void led_set_blue(void)
+{
+#if LED_TYPE_WS2812
+    ws2812_send_rgb(0, 0, 255);
+#else
+    /* 普通绿 LED 无法变蓝，退化为快闪两下（失败占位，与成功常亮区分） */
+    for (int i = 0; i < 2; i++) {
+        gpio_set_level(PIN_LED_GREEN, 1);
+        vTaskDelay(120 / portTICK_PERIOD_MS);
+        gpio_set_level(PIN_LED_GREEN, 0);
+        vTaskDelay(120 / portTICK_PERIOD_MS);
+    }
 #endif
 }
 

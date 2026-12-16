@@ -52,6 +52,9 @@ static const struct { const char *ph; light_action_t act; } s_global[] = {
     { "ba deng tiao an",   LIGHT_ACT_DIM_DOWN },
 };
 
+/* 全局指令只作用于这些房间（按 light_mgr 配置的房间名匹配） */
+static const char *const s_global_rooms[] = { "客厅", "餐厅", NULL };
+
 /* 每房间 9 条，%s 为房间拼音 */
 static const struct { const char *fmt; light_action_t act; int arg; } s_room_cmds[] = {
     { "da kai %s de deng",                    LIGHT_ACT_ON,        0 },
@@ -154,6 +157,11 @@ bool vc_rebuild(esp_mn_iface_t *multinet, model_iface_data_t *mn_data,
     ESP_LOGI(TAG, "voice: %d command(s) registered (rooms=%d)", s_entry_n, rn);
     esp_mn_active_commands_print();
     return true;
+}
+
+const char *const *vc_global_rooms(void)
+{
+    return s_global_rooms;
 }
 
 bool vc_map(int id, vc_entry_t *out)

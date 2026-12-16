@@ -8,7 +8,7 @@
 /* 一条语音指令 → 动作映射 */
 typedef struct {
     int  id;
-    char room[LIGHT_ROOM_MAX];   /* 空串 = 全局（全部灯） */
+    char room[LIGHT_ROOM_MAX];   /* 空串 = 全局（仅作用 vc_global_rooms() 列出的房间） */
     light_action_t act;
     int  arg;                    /* 亮度/色温/预设索引 */
 } vc_entry_t;
@@ -21,3 +21,6 @@ bool vc_rebuild(esp_mn_iface_t *multinet, model_iface_data_t *mn_data,
 
 /* 命令 id → 动作 */
 bool vc_map(int id, vc_entry_t *out);
+
+/* 全局指令（room 为空）作用的房间列表，NULL 结尾 */
+const char *const *vc_global_rooms(void);
