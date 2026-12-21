@@ -13,3 +13,26 @@ config WIFI_PASSWORD
     default ""
 
 endmenu
+
+menu "WizLight Voice"
+
+choice VC_VOICE_BACKEND
+    prompt "Voice recognition backend"
+    default VC_VOICE_BACKEND_ESPSR
+    help
+      espsr      : 原有 esp-sr 链路（WakeNet + MultiNet mn6_cn 命令词），保留不动。
+      ncnn       : 自训练离线 ncnn 模型（能量 VAD + Fbank + DS-CNN 三头分类），常开监听。
+      wake_ncnn  : 混合：esp-sr WakeNet 唤醒门控，命中后交自训练 ncnn 模型识别。
+
+config VC_VOICE_BACKEND_ESPSR
+    bool "esp-sr command words (WakeNet + MultiNet)"
+
+config VC_VOICE_BACKEND_NCNN
+    bool "Self-trained ncnn model (always-on)"
+
+config VC_VOICE_BACKEND_WAKE_NCNN
+    bool "WakeNet wake-word + self-trained ncnn"
+
+endchoice
+
+endmenu
