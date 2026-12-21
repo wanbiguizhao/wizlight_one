@@ -35,6 +35,7 @@ set(MAIN_SRCS
     "console_app.c"
     "rec_capture.c"
     "rec_discovery.c"
+    "rec_upload.c"
 )
 
 set(MAIN_REQUIRES
