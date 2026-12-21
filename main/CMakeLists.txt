@@ -34,13 +34,14 @@ set(MAIN_SRCS
     "http_server.c"
     "console_app.c"
     "rec_capture.c"
+    "rec_discovery.c"
 )
 
 set(MAIN_REQUIRES
     esp_driver_i2s esp_driver_rmt esp_driver_gpio
     espressif__cjson
-    esp_wifi esp_netif nvs_flash esp_http_server esp_event esp_system lwip
-    console esp_timer
+    esp_wifi esp_netif nvs_flash esp_http_server esp_http_client esp_event esp_system lwip
+    console esp_timer esp_app_format
 )
 
 # ---- ncnn 识别侧源文件（纯 ncnn 与混合链路共用）----
