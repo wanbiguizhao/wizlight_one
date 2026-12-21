@@ -28,14 +28,7 @@ static const struct { const char *cn; const char *py; } s_room_py[] = {
     { "卧室",    "wo shi" },
     { "主卧",    "zhu wo" },
     { "次卧",    "ci wo" },
-    { "书房",    "shu fang" },
-    { "厨房",    "chu fang" },
-    { "卫生间",  "wei sheng jian" },
-    { "浴室",    "yu shi" },
-    { "阳台",    "yang tai" },
     { "走廊",    "zou lang" },
-    { "门厅",    "men ting" },
-    { "儿童房",  "er tong fang" },
     { "全屋",    "quan wu" },
 };
 
@@ -53,7 +46,7 @@ static const struct { const char *ph; light_action_t act; } s_global[] = {
 };
 
 /* 全局指令只作用于这些房间（按 light_mgr 配置的房间名匹配） */
-static const char *const s_global_rooms[] = { "客厅", "餐厅", NULL };
+static const char *const s_global_rooms[] = { "ke ting", "can ting", NULL };
 
 /* 每房间 9 条，%s 为房间拼音 */
 static const struct { const char *fmt; light_action_t act; int arg; } s_room_cmds[] = {
@@ -66,9 +59,15 @@ static const struct { const char *fmt; light_action_t act; int arg; } s_room_cmd
     { "%s de deng bian cheng ri guang deng",  LIGHT_ACT_PRESET,    PRESET_DAYLIGHT },
     { "%s de deng bian cheng ye deng",        LIGHT_ACT_PRESET,    PRESET_NIGHT },
     { "%s de deng tiao cheng bai guang",      LIGHT_ACT_PRESET,    PRESET_WHITE },
-    { "tiao zheng %s ye deng mo shi",         LIGHT_ACT_PRESET,    PRESET_NIGHT },
+        { "%s deng bian cheng ri guang deng",  LIGHT_ACT_PRESET,    PRESET_DAYLIGHT },
+    { "%s  deng bian cheng ye deng",        LIGHT_ACT_PRESET,    PRESET_NIGHT },
+    { "%s  deng tiao cheng bai guang",      LIGHT_ACT_PRESET,    PRESET_WHITE },
     { "ba %s de deng tiao liang",             LIGHT_ACT_DIM_UP,    0 },
     { "ba %s de deng tiao an",                LIGHT_ACT_DIM_DOWN,  0 },
+    { "%s de deng tiao liang",             LIGHT_ACT_DIM_UP,    0 },
+    { "%s de deng tiao an",                LIGHT_ACT_DIM_DOWN,  0 },    
+        { "%s  deng tiao liang",             LIGHT_ACT_DIM_UP,    0 },
+    { "%s  deng tiao an",                LIGHT_ACT_DIM_DOWN,  0 },  
 };
 
 static vc_entry_t s_entries[VC_MAX_CMDS];
