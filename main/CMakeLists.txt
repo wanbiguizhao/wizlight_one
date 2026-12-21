@@ -33,6 +33,7 @@ set(MAIN_SRCS
     "light_mgr.c"
     "http_server.c"
     "console_app.c"
+    "rec_capture.c"
 )
 
 set(MAIN_REQUIRES
