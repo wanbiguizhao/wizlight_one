@@ -14,3 +14,7 @@
 # ncnn 的 param 是纯文本，按文本处理方便 review
 *.param text
 *.csv   text
+
+# host 测试脚本在 WSL/Linux bash 下执行，检出必须保持 LF（CRLF 会导致 bash 报错）。
+# 仅限 tests/ 路径，遵守上面"不全仓库强制 eol"的约定。
+tests/**/*.sh text eol=lf
