@@ -195,7 +195,7 @@ WAV 规格：RIFF/WAVE，PCM 16 bit，16 kHz，单声道（≈32 KB/s，6 s ≈ 
 | D3 | 音频源 | AFE 处理后音频（训练=推理一致） | 另存 raw I2S 双份（数据量×2，仅在做降噪研究时需要） |
 | D4 | 唤醒词是否入 clip | 不入，仅留 pre-roll 保指令头 | 连唤醒词整段录（标注时再切） |
 | D5 | 离线队列是否持久化 | PSRAM，断电即失 | SPIFFS 持久化（磨损+占分区，不建议） |
-| D6 | 服务器技术栈 | Python FastAPI | 标准库 http.server（零依赖但扩展弱） |
+| D6 | 服务器技术栈 | Python FastAPI | ✅ 实现定为**标准库单文件**（零依赖、便于长期本地运行；FastAPI 备选） |
 
 ---
 
@@ -234,11 +234,15 @@ WAV 规格：RIFF/WAVE，PCM 16 bit，16 kHz，单声道（≈32 KB/s，6 s ≈ 
 
 ---
 
-## 8. 交付物清单（本期需求确认后进入方案设计）
+## 8. 交付物清单（已实现，操作手册见 `docs/voice-upload-usage.md`）
 
 | 交付物 | 位置 |
 |---|---|
-| 固件：录音截取/发现/上传模块（新增，不动控灯链路） | `main/`（模块划分方案设计定） |
-| 本地服务器 + 启动/防火墙脚本 | `tools/clip_server/` |
-| 标注→template.csv 导出脚本 | `tools/clip_server/export.py`（暂名） |
-| 使用与标注说明 | `docs/voice-upload-usage.md`（实现后补） |
+| 固件：录音截取（pre-roll/VAD 截尾/WAV） | `main/rec_capture.c/.h` |
+| 固件：服务器发现（UDP 广播+NVS 缓存+健康检查） | `main/rec_discovery.c/.h` |
+| 固件：上传任务（multipart HTTP+重试+离线队列） | `main/rec_upload.c/.h` |
+| 固件：三后端接线 + Kconfig + 串口 `rec` 命令 + `/api/status` 扩展 | `main/main.c` 等 |
+| 本地服务器 + 防火墙脚本 + 冒烟测试 | `tools/clip_server/server.py` 等 |
+| 单元测试（服务器 unittest + 固件 host 测试 + 跨语言契约） | `tools/clip_server/test_clip_server.py`、`tests/`（一键 `tests/run_all.ps1`） |
+| 标注→template.csv 导出脚本 | `tools/clip_server/export.py` |
+| 使用与标注说明 | `docs/voice-upload-usage.md` |
