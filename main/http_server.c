@@ -21,6 +21,9 @@
 #include "nvs_store.h"
 #include "wifi_app.h"
 #include "http_server.h"
+#include "rec_capture.h"
+#include "rec_discovery.h"
+#include "rec_upload.h"
 
 static const char *TAG = "HTTP";
 
@@ -202,6 +205,32 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddStringToObject(root, "ip", wifi_app_ip_str());
     cJSON_AddNumberToObject(root, "light_num", light_mgr_count());
     cJSON_AddBoolToObject(root, "voice_enable", s_sys.voice_enable);
+
+    /* 录音上传链路状态（数据采集，见 docs/voice-upload-requirements.md FR-7） */
+    rec_cfg_t rc;           rec_capture_get_cfg(&rc);
+    rec_capture_stats_t cs; rec_capture_get_stats(&cs);
+    rec_upload_stats_t us;  rec_upload_get_stats(&us);
+    rec_server_t srv;       rec_discovery_get(&srv);
+    cJSON *rec = cJSON_AddObjectToObject(root, "rec");
+    cJSON_AddBoolToObject(rec, "enable", rc.enable);
+    cJSON_AddStringToObject(rec, "policy",
+                            rc.policy == REC_POLICY_ALL ? "all" : "recognized");
+    cJSON_AddNumberToObject(rec, "captured", cs.captured);
+    cJSON_AddNumberToObject(rec, "submitted", cs.submitted);
+    cJSON_AddNumberToObject(rec, "dropped_short", cs.dropped_short);
+    cJSON_AddNumberToObject(rec, "dropped_policy", cs.dropped_policy);
+    cJSON_AddNumberToObject(rec, "queued", rec_upload_queued());
+    cJSON_AddNumberToObject(rec, "uploaded", us.uploaded);
+    cJSON_AddNumberToObject(rec, "failed", us.failed);
+    cJSON_AddNumberToObject(rec, "dropped", us.dropped);
+    cJSON_AddNumberToObject(rec, "rejected", us.rejected);
+    cJSON_AddStringToObject(rec, "last_err", us.last_err);
+    cJSON *rs = cJSON_AddObjectToObject(rec, "server");
+    struct in_addr ra = { .s_addr = srv.ip };
+    cJSON_AddStringToObject(rs, "ip", srv.valid ? inet_ntoa(ra) : "");
+    cJSON_AddNumberToObject(rs, "port", srv.port);
+    cJSON_AddBoolToObject(rs, "valid", srv.valid);
+    cJSON_AddBoolToObject(rs, "online", srv.online);
 
     char *s = cJSON_PrintUnformatted(root);
     send_json(req, 200, s ? s : "{}");

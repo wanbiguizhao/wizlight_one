@@ -35,6 +35,17 @@
 #include "wifi_app.h"
 #include "http_server.h"
 #include "console_app.h"
+#include "rec_capture.h"
+#include "rec_upload.h"
+
+/* 录音上传：后端短名（随 clip 元数据上传，标注/导出按后端区分预标注） */
+#if VC_VOICE_BACKEND_WAKE_NCNN
+#define REC_BACKEND_SHORT "wake_ncnn"
+#elif VC_VOICE_BACKEND_NCNN
+#define REC_BACKEND_SHORT "ncnn"
+#else
+#define REC_BACKEND_SHORT "espsr"
+#endif
 
 /* 用到 esp-sr AFE / WakeNet 的后端：纯 espsr，以及 wake_ncnn 混合链路 */
 #if VC_VOICE_BACKEND_ESPSR || VC_VOICE_BACKEND_WAKE_NCNN
@@ -195,6 +206,12 @@ static void voice_espsr_loop(void)
         afe_fetch_result_t *res = afe->fetch_with_delay(afe_data, 20 / portTICK_PERIOD_MS);
         if (!res || res->ret_value != ESP_OK) continue;
 
+        /* 录音旁路：常喂 pre-roll；命令窗口内上一段已收则续段 */
+        if (res->data && res->data_size > 0)
+            rec_capture_tap(res->data, res->data_size / sizeof(int16_t));
+        if (s_cmd_mode && multinet && mn_data && !rec_capture_active())
+            rec_capture_begin("cont");
+
         if (res->wakeup_state == WAKENET_DETECTED) {
             ESP_LOGI(TAG, ">>> Wake word detected (index=%d)", res->wake_word_index);
             if (multinet && mn_data) {
@@ -202,6 +219,7 @@ static void voice_espsr_loop(void)
                 s_mn_filled = 0;
                 led_set_green();
                 multinet->clean(mn_data);
+                rec_capture_begin("hiesp");
             } else {
                 ESP_LOGI(TAG, "Command recognition unavailable -> ignoring wake");
             }
@@ -226,6 +244,22 @@ static void voice_espsr_loop(void)
                     if (st == ESP_MN_STATE_DETECTED) {
                         esp_mn_results_t *r = multinet->get_results(mn_data);
                         ESP_LOGI(TAG, ">>> Command: '%s' (id=%d)", r->string, r->command_id[0]);
+                        /* 录音预标注：识别串 + 命令映射（收段由静音判停自动完成） */
+                        {
+                            rec_label_t rl;
+                            memset(&rl, 0, sizeof(rl));
+                            rl.recognized = true;
+                            snprintf(rl.mn_text, sizeof(rl.mn_text), "%.63s", r->string);
+                            rl.cmd_id = r->command_id[0];
+                            rl.action = rl.room_id = rl.action_id = rl.param_id = -1;
+                            vc_entry_t pe;
+                            if (r->num > 0 && vc_map(r->command_id[0], &pe)) {
+                                strncpy(rl.room, pe.room, sizeof(rl.room) - 1);
+                                rl.action = pe.act;
+                                rl.arg = pe.arg;
+                            }
+                            rec_capture_mark(&rl);
+                        }
                         bool ok = false;
                         if (r->num > 0) {
                             vc_entry_t e;
@@ -263,6 +297,7 @@ static void voice_espsr_loop(void)
                         s_cmd_mode = false;
                         multinet->clean(mn_data);
                         s_mn_filled = 0;
+                        rec_capture_finish();
                     }
                 }
             }
@@ -303,14 +338,18 @@ static int vc_ncnn_model_load(void)
     return rc;
 }
 
-/* 对一段已切好的语音做特征 -> 推理 -> 下发（纯 ncnn / 混合链路共用）。 */
-static void vc_ncnn_recognize(const int16_t *utt, int utt_n, float *feat)
+/* 对一段已切好的语音做特征 -> 推理 -> 下发（纯 ncnn / 混合链路共用）。
+ * 返回推理结果，供录音预标注使用。 */
+static vc_result_t vc_ncnn_recognize(const int16_t *utt, int utt_n, float *feat)
 {
     int frames = 0;
     int64_t t0 = esp_timer_get_time();
+    vc_result_t invalid;
+    memset(&invalid, 0, sizeof(invalid));
+    invalid.room_id = invalid.action_id = invalid.param_id = -1;
     if (vc_frontend_extract(utt, utt_n, feat, &frames) != 0) {
         ESP_LOGW(TAG, "frontend: feature extract failed");
-        return;
+        return invalid;
     }
     int64_t t1 = esp_timer_get_time();
 
@@ -334,6 +373,23 @@ static void vc_ncnn_recognize(const int16_t *utt, int utt_n, float *feat)
     if (ok) led_set_red(); else led_set_blue();
     vTaskDelay(400 / portTICK_PERIOD_MS);
     led_set_green();
+    return r;
+}
+
+/* ncnn 三头结果 -> 录音预标注（纯 ncnn / 混合链路共用） */
+static void rec_label_from_vc(const vc_result_t *r, rec_label_t *l)
+{
+    memset(l, 0, sizeof(*l));
+    l->recognized = r->valid;
+    l->cmd_id = l->action = l->arg = -1;
+    l->room_id = r->room_id;
+    l->action_id = r->action_id;
+    l->param_id = r->param_id;
+    l->conf = r->confidence;
+    if (r->valid) {
+        const char *rn = vc_bridge_room_name(r->room_id);
+        if (rn) strncpy(l->room, rn, sizeof(l->room) - 1);
+    }
 }
 
 /* 后端 B：自训练 ncnn 模型（能量 VAD 常开监听 -> Fbank -> 三头分类） */
@@ -368,7 +424,11 @@ static void voice_ncnn_loop(void)
 
         int utt_n = vc_endpoint_feed(&ep, block, n);
         if (utt_n <= 0) continue;
-        vc_ncnn_recognize(utt, utt_n, feat);
+        vc_result_t r = vc_ncnn_recognize(utt, utt_n, feat);
+        /* 常开后端无唤醒门控：endpoint 切好的整句直接提交录音（自带预录/尾音） */
+        rec_label_t rl;
+        rec_label_from_vc(&r, &rl);
+        rec_capture_submit(utt, utt_n, "vad", &rl);
     }
 }
 
@@ -456,6 +516,12 @@ static void voice_wake_ncnn_loop(void)
         afe_fetch_result_t *res = afe->fetch_with_delay(afe_data, 20 / portTICK_PERIOD_MS);
         if (!res || res->ret_value != ESP_OK) continue;
 
+        /* 录音旁路：常喂 pre-roll；命令窗口内上一段已收则续段 */
+        if (res->data && res->data_size > 0)
+            rec_capture_tap(res->data, res->data_size / sizeof(int16_t));
+        if (cmd_mode && !rec_capture_active())
+            rec_capture_begin("cont");
+
         if (res->wakeup_state == WAKENET_DETECTED) {
             ESP_LOGI(TAG, ">>> Wake word detected (index=%d); enter command window",
                      res->wake_word_index);
@@ -463,6 +529,7 @@ static void voice_wake_ncnn_loop(void)
             vc_endpoint_reset(&ep);
             cmd_window_end_ms = esp_timer_get_time() / 1000 + VC_WAKE_CMD_WINDOW_MS;
             led_set_green();
+            rec_capture_begin("hiesp");
             continue;
         }
 
@@ -474,7 +541,10 @@ static void voice_wake_ncnn_loop(void)
         // ESP_LOGI(TAG, "    [ep] cmd=1 data=%d samples ep_state=%d seg_n=%d -> utt_n=%d",
         //          n, ep.state, ep.seg_n, utt_n);
         if (utt_n > 0) {
-            vc_ncnn_recognize(utt, utt_n, feat);
+            vc_result_t r = vc_ncnn_recognize(utt, utt_n, feat);
+            rec_label_t rl;
+            rec_label_from_vc(&r, &rl);
+            rec_capture_mark(&rl);             /* 收段由静音判停自动完成 */
             /* 识别完重置窗口，允许连续下一条指令 */
             vc_endpoint_reset(&ep);
             cmd_window_end_ms = esp_timer_get_time() / 1000 + VC_WAKE_CMD_WINDOW_MS;
@@ -486,6 +556,7 @@ static void voice_wake_ncnn_loop(void)
             cmd_mode = false;
             vc_endpoint_reset(&ep);
             led_off();
+            rec_capture_finish();
         }
     }
 }
@@ -515,6 +586,14 @@ void app_main(void)
 
     console_app_start();
     http_server_start();
+
+    /* 录音上传数据采集链路（独立任务，识别/控灯不受上传影响） */
+    if (rec_capture_init(REC_BACKEND_SHORT) == ESP_OK) {
+        esp_err_t re = rec_upload_start();
+        if (re != ESP_OK) ESP_LOGW(TAG, "rec upload start fail: %s", esp_err_to_name(re));
+    } else {
+        ESP_LOGW(TAG, "rec capture init fail; recording disabled");
+    }
 
     ESP_ERROR_CHECK(i2s_init());
 

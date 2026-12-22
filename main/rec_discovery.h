@@ -13,15 +13,20 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "sdkconfig.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#ifndef REC_DISC_UDP_PORT
+#ifdef CONFIG_WIZREC_UDP_PORT
+#define REC_DISC_UDP_PORT      CONFIG_WIZREC_UDP_PORT
+#else
 #define REC_DISC_UDP_PORT      38901   /* 避开 WiZ 38899/38900 */
 #endif
-#ifndef REC_HTTP_PORT_DEFAULT
+#ifdef CONFIG_WIZREC_HTTP_PORT
+#define REC_HTTP_PORT_DEFAULT  CONFIG_WIZREC_HTTP_PORT
+#else
 #define REC_HTTP_PORT_DEFAULT  8390
 #endif
 #define REC_PROTO_VER          1

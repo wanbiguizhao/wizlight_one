@@ -33,6 +33,10 @@
 
 #include "nvs_store.h"
 #include "wifi_app.h"
+#include "rec_capture.h"
+#include "rec_discovery.h"
+#include "rec_upload.h"
+#include "lwip/inet.h"
 
 static const char *TAG = "CONSOLE";
 
@@ -246,6 +250,99 @@ static int wifi_cmd(int argc, char **argv)
     return 1;
 }
 
+/* ---------- rec 子命令（录音上传数据采集链路） ---------- */
+static void rec_usage(void)
+{
+    printf("用法:\n"
+           "  rec status                  录音开关/策略/服务器/上传统计\n"
+           "  rec on | off                开/关录音上传（写 NVS，立即生效）\n"
+           "  rec policy all|recognized   采集策略：全部唤醒段 / 仅识别成功段\n"
+           "  rec server [ip [port]]      查看/手动设置采集服务器（省略 port=8390）\n"
+           "  rec discover                立即广播重新发现服务器（阻塞数秒）\n");
+}
+
+static int rec_cmd_status(void)
+{
+    rec_cfg_t rc;           rec_capture_get_cfg(&rc);
+    rec_capture_stats_t cs; rec_capture_get_stats(&cs);
+    rec_upload_stats_t us;  rec_upload_get_stats(&us);
+    rec_server_t srv;       rec_discovery_get(&srv);
+
+    printf("录音上传: %s  策略: %s\n", rc.enable ? "开" : "关",
+           rc.policy == REC_POLICY_ALL ? "all（含失败/误唤醒段）" : "recognized（仅识别成功）");
+    if (srv.valid) {
+        struct in_addr a = { .s_addr = srv.ip };
+        printf("服务器  : %s:%u  %s\n", inet_ntoa(a), (unsigned)srv.port,
+               srv.online ? "在线" : "离线/未校验");
+    } else {
+        printf("服务器  : 未发现（rec discover 或 rec server <ip> 设置）\n");
+    }
+    printf("收段    : captured=%u submitted=%u dropped_short=%u dropped_policy=%u alloc_fail=%u\n",
+           (unsigned)cs.captured, (unsigned)cs.submitted,
+           (unsigned)cs.dropped_short, (unsigned)cs.dropped_policy, (unsigned)cs.alloc_fail);
+    printf("上传    : queued=%u uploaded=%u failed=%u dropped=%u rejected=%u\n",
+           (unsigned)rec_upload_queued(), (unsigned)us.uploaded,
+           (unsigned)us.failed, (unsigned)us.dropped, (unsigned)us.rejected);
+    if (us.last_err[0]) printf("最近错误: %s\n", us.last_err);
+    return 0;
+}
+
+static int rec_cmd(int argc, char **argv)
+{
+    if (argc < 2) { rec_usage(); return 1; }
+    const char *sub = argv[1];
+
+    if (strcmp(sub, "status") == 0) return rec_cmd_status();
+    if (strcmp(sub, "on") == 0)  { rec_capture_set_enable(true);  printf("录音上传已开启\n"); return 0; }
+    if (strcmp(sub, "off") == 0) { rec_capture_set_enable(false); printf("录音上传已关闭\n"); return 0; }
+    if (strcmp(sub, "policy") == 0) {
+        if (argc < 3) { rec_usage(); return 1; }
+        if (strcmp(argv[2], "all") == 0)             rec_capture_set_policy(REC_POLICY_ALL);
+        else if (strcmp(argv[2], "recognized") == 0) rec_capture_set_policy(REC_POLICY_RECOGNIZED);
+        else { printf("未知策略 '%s'（all|recognized）\n", argv[2]); return 1; }
+        printf("策略已设为 %s\n", argv[2]);
+        return 0;
+    }
+    if (strcmp(sub, "server") == 0) {
+        if (argc < 3) {
+            rec_server_t srv; rec_discovery_get(&srv);
+            if (srv.valid) {
+                struct in_addr a = { .s_addr = srv.ip };
+                printf("当前服务器: %s:%u（%s）\n", inet_ntoa(a), (unsigned)srv.port,
+                       srv.online ? "在线" : "离线/未校验");
+            } else {
+                printf("尚未配置服务器；rec server <ip> [port] 或 rec discover\n");
+            }
+            return 0;
+        }
+        uint32_t ip = 0;
+        if (inet_aton(argv[2], (struct in_addr *)&ip) == 0 || ip == 0) {
+            printf("非法 IP '%s'\n", argv[2]);
+            return 1;
+        }
+        int port = (argc >= 4) ? atoi(argv[3]) : REC_HTTP_PORT_DEFAULT;
+        if (port <= 0 || port > 65535) { printf("非法端口 '%s'\n", argv[3]); return 1; }
+        rec_discovery_set(ip, (uint16_t)port);
+        printf("已设置服务器 %s:%d（下次上传前自动健康检查）\n", argv[2], port);
+        return 0;
+    }
+    if (strcmp(sub, "discover") == 0) {
+        if (!wifi_app_is_connected()) { printf("WiFi 未连接，先 wifi connect\n"); return 1; }
+        printf("广播发现中（最多约 4 秒）...\n");
+        rec_server_t srv;
+        if (rec_discovery_resolve(&srv, true)) {
+            struct in_addr a = { .s_addr = srv.ip };
+            printf("发现服务器: %s:%u\n", inet_ntoa(a), (unsigned)srv.port);
+            return 0;
+        }
+        printf("未发现服务器：确认 server.py 已运行、防火墙已放行、无 AP 隔离\n");
+        return 1;
+    }
+    printf("未知子命令 '%s'\n", sub);
+    rec_usage();
+    return 1;
+}
+
 /* ---------- restart ---------- */
 static int restart_cmd(int argc, char **argv)
 {
@@ -267,6 +364,12 @@ esp_err_t console_app_start(void)
             .help    = "WiFi 配置与诊断：status / scan / set / connect / disconnect / forget",
             .hint    = "status | scan | set <ssid> [password] | connect | disconnect | forget",
             .func    = &wifi_cmd,
+        },
+        {
+            .command = "rec",
+            .help    = "录音上传：status / on / off / policy / server / discover",
+            .hint    = "status | on | off | policy all|recognized | server [ip [port]] | discover",
+            .func    = &rec_cmd,
         },
         {
             .command = "restart",

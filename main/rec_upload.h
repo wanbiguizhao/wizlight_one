@@ -11,6 +11,7 @@
  */
 #pragma once
 #include <stdint.h>
+#include "sdkconfig.h"
 #include "esp_err.h"
 #include "rec_capture.h"
 
@@ -18,7 +19,9 @@
 extern "C" {
 #endif
 
-#ifndef REC_QUEUE_MAX
+#ifdef CONFIG_WIZREC_QUEUE_MAX
+#define REC_QUEUE_MAX CONFIG_WIZREC_QUEUE_MAX
+#else
 #define REC_QUEUE_MAX 8
 #endif
 

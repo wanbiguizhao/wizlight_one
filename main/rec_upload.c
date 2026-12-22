@@ -153,7 +153,8 @@ static up_result_t post_clip(const rec_server_t *srv, const rec_clip_t *clip,
     char url[64];
     snprintf(url, sizeof(url), "http://%s:%u/api/v1/clips", inet_ntoa(a), (unsigned)srv->port);
 
-    char pre[512];
+    /* meta JSON 最长约 510B + 固定分段头约 235B，预算 1280B 留足余量 */
+    char pre[1280];
     int pre_len = snprintf(pre, sizeof(pre),
         "--" BOUNDARY "\r\n"
         "Content-Disposition: form-data; name=\"meta\"\r\n"

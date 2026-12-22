@@ -36,3 +36,44 @@ config VC_VOICE_BACKEND_WAKE_NCNN
 endchoice
 
 endmenu
+
+menu "WizLight Recorder"
+
+config WIZREC_ENABLE
+    bool "Enable voice clip recorder (initial default)"
+    default y
+    help
+      录音上传数据采集链路（docs/voice-upload-requirements.md）。
+      此处只是首次开机默认值；运行时可用串口 rec on/off 或 NVS 覆盖。
+
+choice WIZREC_POLICY
+    prompt "Clip capture policy (initial default)"
+    default WIZREC_POLICY_ALL
+    help
+      all        : 每次唤醒都收段（含拒识/误唤醒难例，推荐采集期使用）。
+      recognized : 仅识别成功的段。
+
+config WIZREC_POLICY_ALL
+    bool "all (include failed / false-wake clips)"
+
+config WIZREC_POLICY_RECOGNIZED
+    bool "recognized only"
+
+endchoice
+
+config WIZREC_UDP_PORT
+    int "Server discovery UDP broadcast port"
+    default 38901
+    help
+      避开 WiZ 的 38899/38900。需与 clip_server --udp-port 一致。
+
+config WIZREC_HTTP_PORT
+    int "Default server HTTP port (fallback when offer omits it)"
+    default 8390
+
+config WIZREC_QUEUE_MAX
+    int "Offline clip queue depth (PSRAM, drop oldest when full)"
+    default 8
+    range 2 16
+
+endmenu

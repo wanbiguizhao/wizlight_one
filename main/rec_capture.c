@@ -10,8 +10,10 @@
  */
 #include "rec_capture.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include "sdkconfig.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -66,8 +68,17 @@ static void cfg_load(void)
 {
     memset(&s_cfg, 0, sizeof(s_cfg));
     s_cfg.magic  = REC_CFG_MAGIC;
-    s_cfg.enable = true;                       /* 默认开（Kconfig 默认在集成层接入） */
-    s_cfg.policy = REC_POLICY_ALL;
+#ifdef CONFIG_WIZREC_ENABLE
+    s_cfg.enable = true;                       /* Kconfig 首次默认；NVS 有值则覆盖 */
+#else
+    s_cfg.enable = false;
+#endif
+    s_cfg.policy =
+#ifdef CONFIG_WIZREC_POLICY_RECOGNIZED
+        REC_POLICY_RECOGNIZED;
+#else
+        REC_POLICY_ALL;
+#endif
 
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
@@ -303,12 +314,13 @@ void rec_capture_tap(const int16_t *pcm, int n)
         memcpy(s_pre + s_pre_pos, src, n * sizeof(int16_t));
     } else {
         memcpy(s_pre + s_pre_pos, src, head * sizeof(int16_t));
+        const int16_t *tail = src + head;      /* 回绕段源指针必须越过 head */
         int rest = n - head;
         if (rest > PRE_SAMPLES) {              /* 极端大块：只留尾部 */
-            src += rest - PRE_SAMPLES;
+            tail += rest - PRE_SAMPLES;
             rest = PRE_SAMPLES;
         }
-        memcpy(s_pre, src, rest * sizeof(int16_t));
+        memcpy(s_pre, tail, rest * sizeof(int16_t));
     }
     s_pre_pos = (s_pre_pos + n) % PRE_SAMPLES;
     s_pre_fill += n;
