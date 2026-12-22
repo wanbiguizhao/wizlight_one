@@ -46,6 +46,15 @@ sdkconfig
 # ---- 本地留存的旧版本模型快照，不随固件入库 -------------------------------
 main/voice_model/_model_old*/
 
+# ---- 单元测试产物（host 测试二进制与 WAV fixture，可由 tests/ 脚本重建）----
+/tests/host/build/
+/tests/host/out/
+
+# ---- 采集的录音数据（含家人语音，隐私敏感，绝不入库）----------------------
+# clip_server 默认数据目录在仓库外；若用 --data-dir 指到仓库内 data/，
+# 其中的 wav/json 也一律忽略，避免家庭录音误入 git 历史。
+/data/
+
 # ---- 系统 / Python 缓存 ----------------------------------------------------
 __pycache__/
 *.py[cod]
