@@ -444,10 +444,11 @@ static void voice_ncnn_loop(void)
  * ============================================================ */
 #if VC_VOICE_BACKEND_WAKE_NCNN
 
-/* 唤醒后命令窗口（ms）：窗口内不再要求唤醒词；超时回到待机。
- * 临时采集期置 0 = 关闭窗口过期：唤醒后常驻指令监听态，不再超时退回只听唤醒词，
- * 连续说多条都免唤醒词。恢复"闲置超时回待机"时把下面改回 5000 即可。 */
-#define VC_WAKE_CMD_WINDOW_MS 0
+/* 命令态空闲兜底（ms）：B 方案——单条即回待机。
+ * 唤醒后绿灯亮；识别完一条命令立即退出命令态、熄灯收段，不留免唤醒宽限，下一条必须重新唤醒。
+ * 本常量只兜底"唤醒后一直不说命令"的情况：超过此时长仍无有效指令则熄灯回待机，防绿灯挂死。
+ * 置 0 = 关闭该兜底（不推荐：误唤醒后绿灯会一直亮）。 */
+#define VC_WAKE_CMD_WINDOW_MS 5000
 
 static void voice_wake_ncnn_loop(void)
 {
@@ -529,7 +530,7 @@ static void voice_wake_ncnn_loop(void)
             rec_capture_begin("cont");
 
         if (res->wakeup_state == WAKENET_DETECTED) {
-            ESP_LOGI(TAG, ">>> Wake word detected (index=%d); enter command window",
+            ESP_LOGI(TAG, ">>> Wake word detected (index=%d); enter command state",
                      res->wake_word_index);
             cmd_mode = true;
             vc_endpoint_reset(&ep);
@@ -553,17 +554,18 @@ static void voice_wake_ncnn_loop(void)
             rec_label_t rl;
             rec_label_from_vc(&r, &rl);
             rec_capture_mark(&rl);             /* 收段由静音判停自动完成 */
-            /* 识别完重置窗口，允许连续下一条指令 */
             vc_endpoint_reset(&ep);
-#if VC_WAKE_CMD_WINDOW_MS > 0
-            cmd_window_end_ms = esp_timer_get_time() / 1000 + VC_WAKE_CMD_WINDOW_MS;
-#endif
+            /* B 方案：单条即回待机。识别完立即退出命令态、熄灯收段，不留免唤醒宽限，
+             * 下一条必须重新说唤醒词。注意 vc_ncnn_recognize 末尾会回绿灯，此处 led_off 覆盖。 */
+            cmd_mode = false;
+            led_off();
+            rec_capture_finish();
         }
 
 #if VC_WAKE_CMD_WINDOW_MS > 0
         int64_t now_ms = esp_timer_get_time() / 1000;
         if (now_ms > cmd_window_end_ms) {
-            ESP_LOGI(TAG, "Command window timeout; back to wake word.");
+            ESP_LOGI(TAG, "No command within fallback; back to wake word.");
             cmd_mode = false;
             vc_endpoint_reset(&ep);
             led_off();
