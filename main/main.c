@@ -371,7 +371,9 @@ static vc_result_t vc_ncnn_recognize(const int16_t *utt, int utt_n, float *feat)
 
     bool ok = vc_bridge_apply(&r);
     if (ok) led_set_red(); else led_set_blue();
-    vTaskDelay(400 / portTICK_PERIOD_MS);
+    /* 结果灯短闪后即回到绿色听指令态；原 400ms 保持会拖慢连续指令的下一条接入。
+     * 临时调短到 150ms（仅反馈可见性，不影响识别/控灯）。 */
+    vTaskDelay(150 / portTICK_PERIOD_MS);
     led_set_green();
     return r;
 }
@@ -442,8 +444,10 @@ static void voice_ncnn_loop(void)
  * ============================================================ */
 #if VC_VOICE_BACKEND_WAKE_NCNN
 
-/* 唤醒后命令窗口（ms）：窗口内不再要求唤醒词；超时回到待机 */
-#define VC_WAKE_CMD_WINDOW_MS 5000
+/* 唤醒后命令窗口（ms）：窗口内不再要求唤醒词；超时回到待机。
+ * 临时采集期置 0 = 关闭窗口过期：唤醒后常驻指令监听态，不再超时退回只听唤醒词，
+ * 连续说多条都免唤醒词。恢复"闲置超时回待机"时把下面改回 5000 即可。 */
+#define VC_WAKE_CMD_WINDOW_MS 0
 
 static void voice_wake_ncnn_loop(void)
 {
@@ -496,7 +500,9 @@ static void voice_wake_ncnn_loop(void)
     vc_endpoint_t ep;
     vc_endpoint_init(&ep, utt, VC_UTT_SAMPLES);
     bool cmd_mode = false;
+#if VC_WAKE_CMD_WINDOW_MS > 0
     int64_t cmd_window_end_ms = 0;
+#endif
 
     ESP_LOGI(TAG, "Mixed: waiting for wake word, then self-trained model...");
     for (;;) {
@@ -527,7 +533,9 @@ static void voice_wake_ncnn_loop(void)
                      res->wake_word_index);
             cmd_mode = true;
             vc_endpoint_reset(&ep);
+#if VC_WAKE_CMD_WINDOW_MS > 0
             cmd_window_end_ms = esp_timer_get_time() / 1000 + VC_WAKE_CMD_WINDOW_MS;
+#endif
             led_set_green();
             rec_capture_begin("hiesp");
             continue;
@@ -547,9 +555,12 @@ static void voice_wake_ncnn_loop(void)
             rec_capture_mark(&rl);             /* 收段由静音判停自动完成 */
             /* 识别完重置窗口，允许连续下一条指令 */
             vc_endpoint_reset(&ep);
+#if VC_WAKE_CMD_WINDOW_MS > 0
             cmd_window_end_ms = esp_timer_get_time() / 1000 + VC_WAKE_CMD_WINDOW_MS;
+#endif
         }
 
+#if VC_WAKE_CMD_WINDOW_MS > 0
         int64_t now_ms = esp_timer_get_time() / 1000;
         if (now_ms > cmd_window_end_ms) {
             ESP_LOGI(TAG, "Command window timeout; back to wake word.");
@@ -558,6 +569,7 @@ static void voice_wake_ncnn_loop(void)
             led_off();
             rec_capture_finish();
         }
+#endif
     }
 }
 
