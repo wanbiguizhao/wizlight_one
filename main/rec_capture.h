@@ -3,7 +3,7 @@
  *
  * 从语音主循环旁路 tap PCM（不额外开 I2S 通道）：
  *   - 常备 pre-roll 环形缓冲（320ms），唤醒命中时回溯拷贝，防指令首字被截；
- *   - 能量 VAD 截尾：语音 >=250ms 后连续静音 600ms 自动收段；
+ *   - 能量 VAD 截尾：语音 >=250ms 后连续静音 800ms 自动收段；
  *     10s 硬上限截断（truncated）；5s 内无有效语音则丢弃（误唤醒空段）；
  *   - 收段封装 WAV（PCM 16k/16bit/mono，44 字节头与 PCM 同一块 PSRAM），
  *     经 sink 回调移交上传队列（所有权转移，sink 负责 rec_clip_free）。
@@ -28,7 +28,7 @@ extern "C" {
 #define REC_SAMPLE_RATE   16000
 #define REC_PRE_ROLL_MS   320     /* 回溯预录，防吞指令字头（D4：唤醒词本体不入 clip） */
 #define REC_MAX_MS        10000   /* 单段硬上限，超出截断并打 truncated */
-#define REC_END_SIL_MS    600     /* 判停静音 */
+#define REC_END_SIL_MS    800     /* 判停静音；必须 ≥ VC_EP_END_SIL_MS，让识别先出段、退出分支统一收尾 */
 #define REC_MIN_SPEECH_MS 250     /* 有效语音下限，低于丢弃 */
 #define REC_NO_SPEECH_MS  5000    /* 开始后这么久仍无有效语音 -> 丢弃（对齐命令窗口） */
 

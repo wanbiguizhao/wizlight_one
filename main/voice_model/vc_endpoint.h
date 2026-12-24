@@ -22,7 +22,7 @@ extern "C" {
 #define VC_EP_FRAME_LEN     160          /* 10 ms */
 #define VC_EP_PRE_ROLL_MS   200           /* 前置预录，防吞字头 */
 #define VC_EP_MIN_SPEECH_MS 250           /* 短于此长度丢弃 */
-#define VC_EP_END_SIL_MS    300           /* 判停静音时长 */
+#define VC_EP_END_SIL_MS    700           /* 判停静音时长 */
 #define VC_EP_MAX_UTT_MS    5760          /* 最长句 5.76 s（对齐 576 帧上限） */
 #define VC_EP_MARGIN_DB     10.0f         /* 噪声底之上的裕量 */
 #define VC_EP_FLOOR_DB      -55.0f        /* 阈值地板 dBFS */
