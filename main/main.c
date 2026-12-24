@@ -374,7 +374,9 @@ static vc_result_t vc_ncnn_recognize(const int16_t *utt, int utt_n, float *feat)
     /* 结果灯短闪后即回到绿色听指令态；原 400ms 保持会拖慢连续指令的下一条接入。
      * 临时调短到 150ms（仅反馈可见性，不影响识别/控灯）。 */
     vTaskDelay(150 / portTICK_PERIOD_MS);
+    ESP_LOGI(TAG, "[diag] recognize: before led_set_green");
     led_set_green();
+    ESP_LOGI(TAG, "[diag] recognize: after led_set_green, returning");
     return r;
 }
 
@@ -523,11 +525,10 @@ static void voice_wake_ncnn_loop(void)
         afe_fetch_result_t *res = afe->fetch_with_delay(afe_data, 20 / portTICK_PERIOD_MS);
         if (!res || res->ret_value != ESP_OK) continue;
 
-        /* 录音旁路：常喂 pre-roll；命令窗口内上一段已收则续段 */
+        /* 录音旁路：常喂 pre-roll。B 方案单条即回待机，命令态内不再重启 cont 续段
+         * （cont 是旧连续免唤醒窗口的遗留耦合）；收段由退出分支 finish() 统一收尾。 */
         if (res->data && res->data_size > 0)
             rec_capture_tap(res->data, res->data_size / sizeof(int16_t));
-        if (cmd_mode && !rec_capture_active())
-            rec_capture_begin("cont");
 
         if (res->wakeup_state == WAKENET_DETECTED) {
             ESP_LOGI(TAG, ">>> Wake word detected (index=%d); enter command state",
@@ -558,8 +559,11 @@ static void voice_wake_ncnn_loop(void)
             /* B 方案：单条即回待机。识别完立即退出命令态、熄灯收段，不留免唤醒宽限，
              * 下一条必须重新说唤醒词。注意 vc_ncnn_recognize 末尾会回绿灯，此处 led_off 覆盖。 */
             cmd_mode = false;
+            ESP_LOGI(TAG, "[diag] B-exit: before led_off");
             led_off();
+            ESP_LOGI(TAG, "[diag] B-exit: after led_off, before finish");
             rec_capture_finish();
+            ESP_LOGI(TAG, "[diag] B-exit: after finish");
         }
 
 #if VC_WAKE_CMD_WINDOW_MS > 0

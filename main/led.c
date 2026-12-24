@@ -26,8 +26,12 @@ static void ws2812_send_rgb(uint8_t r, uint8_t g, uint8_t b)
         .loop_count    = 0,
         .flags         = { .eot_level = 0 }, /* 传输结束拉低；两次传输间空闲低电平即 WS2812 复位 */
     };
-    rmt_transmit(s_chan, s_enc, grb, 3, &tx);
-    rmt_tx_wait_all_done(s_chan, portMAX_DELAY);
+    /* [diag] 临时：打印发送/等待返回值，定位 RMT 卡死行（确认后移除） */
+    esp_err_t tx_err = rmt_transmit(s_chan, s_enc, grb, 3, &tx);
+    ESP_LOGI(TAG, "[diag] ws2812 tx rgb(%u,%u,%u) err=%s",
+             (unsigned)r, (unsigned)g, (unsigned)b, esp_err_to_name(tx_err));
+    esp_err_t wait_err = rmt_tx_wait_all_done(s_chan, portMAX_DELAY);
+    ESP_LOGI(TAG, "[diag] ws2812 wait done err=%s", esp_err_to_name(wait_err));
 }
 #endif /* LED_TYPE_WS2812 */
 
