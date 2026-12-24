@@ -192,6 +192,27 @@ idf.py build
 `[System.IO.Ports.SerialPort]::GetPortNames()` 只返回 `COM3..COM6` 且都是"蓝牙链接上的标准串行" →
 说明没插 ESP32-S3 的 USB 串口，`flash/monitor` 会失败。插板后应出现 `USB-SERIAL CH340` / `USB JTAG/serial debug unit` 之类。
 
+### 4.7 `flash` 时 ldgen 解析静态库失败（bin 其实已生成）
+
+```
+pyparsing.exceptions.ParseException: Unable to parse section info file
+  .../libesp_driver_i2c.a. Expected end of text (at char 0)
+ninja: build stopped: subcommand failed.
+```
+
+原因：`flash` 目标依赖 `all`，会重跑 ninja；ldgen 偶发解析失败（多由先前失败/中断的 configure 留下不一致缓存触发），**静态库本身往往没坏**（检查 `.a` 大小正常、`.obj` 齐全）。若 `build` 已成功生成并校验过 bin，不必纠结 ninja。
+
+处理：绕过 ninja，直接用 esptool 烧现成 bin（在 `build/` 目录下）：
+
+```powershell
+& 'C:\Espressif\tools\Microsoft.v6.0.2.PowerShell_profile.ps1' | Out-Null
+Push-Location build
+python -m esptool --chip esp32s3 -p COM7 -b 460800 --before default-reset --after hard-reset write-flash "@flash_args"
+Pop-Location
+```
+
+`flash_args` 由 build 生成，含各分区地址与文件。烧完同样有 `Hash of data verified`。彻底修复缓存则 `idf.py fullclean` 后重新带 `-DVC_VOICE_BACKEND=wake_ncnn` 配置编译。
+
 ---
 
 ## 5. 编译前自检（5 秒）
