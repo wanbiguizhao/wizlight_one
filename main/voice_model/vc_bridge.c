@@ -22,6 +22,18 @@ const char *vc_bridge_room_name(int room_id)
     return s_room_name[room_id];
 }
 
+const char *vc_bridge_action_name(int action_id)
+{
+    if (action_id < 0 || action_id >= VC_NUM_ACTIONS) return "无效";
+    return vc_action_labels[action_id];
+}
+
+const char *vc_bridge_param_name(int param_id)
+{
+    if (param_id < 0 || param_id >= VC_NUM_PARAMS) return "无效";
+    return vc_param_labels[param_id];
+}
+
 /* 预设索引：须与 light_mgr.c 里 s_presets 顺序一致
  * 0 daylight 日光 / 1 white 白光 / 2 cool 冷光 / 3 warm 暖光 / 4 night 夜灯 … */
 static int param_to_preset(int param_id)
@@ -73,8 +85,9 @@ bool vc_bridge_apply(const vc_result_t *r)
     light_action_t act;
     int arg;
     if (!vc_bridge_map_action(r->action_id, r->param_id, &act, &arg)) {
-        ESP_LOGW(TAG, "reject: action/param not mappable (act=%d param=%d)",
-                 r->action_id, r->param_id);
+        ESP_LOGW(TAG, "reject: 动作/参数无法映射 (动作=%s 参数=%s)",
+                 vc_bridge_action_name(r->action_id),
+                 vc_bridge_param_name(r->param_id));
         return false;
     }
 
@@ -83,8 +96,10 @@ bool vc_bridge_apply(const vc_result_t *r)
         return false;
     }
 
-    ESP_LOGI(TAG, "apply room='%s' act=%d arg=%d (conf=%.3f frames=%d)",
-             room ? room : "*", r->action_id, arg, r->confidence, r->frames);
+    char desc[48];
+    light_action_desc(act, arg, desc, sizeof(desc));
+    ESP_LOGI(TAG, "apply 房间='%s' 动作=%s (conf=%.3f frames=%d)",
+             room ? room : "全部", desc, r->confidence, r->frames);
 
     esp_err_t err;
     if (room) {

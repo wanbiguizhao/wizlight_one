@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -56,6 +57,11 @@ bool      light_mgr_is_full(void);
 esp_err_t light_mgr_apply_room(const char *room, light_action_t act, int arg, const uint8_t rgb[3]);
 esp_err_t light_mgr_apply_all(light_action_t act, int arg, const uint8_t rgb[3]);
 esp_err_t light_mgr_apply_one(uint32_t ip, light_action_t act, int arg, const uint8_t rgb[3]);
+
+/* ---- 日志语义化：动作枚举/arg -> 中文描述（不打数字代码） ---- */
+const char *light_action_name(light_action_t act);
+/* 动作+arg 的可读描述，如 "开灯"/"调亮"/"预设:夜灯"/"亮度:80%"/"色温:4000K" */
+void light_action_desc(light_action_t act, int arg, char *buf, size_t n);
 
 /* ---- 预设 ---- */
 int  light_preset_count(void);

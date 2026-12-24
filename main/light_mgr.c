@@ -4,6 +4,7 @@
  *   - 控制：单灯 / 按房间 / 全部，动作 on/off/toggle/亮度/色温/RGB/预设
  *   - 房间批量先锁内快照 IP，锁外逐灯下发，避免 UDP 慢操作长时间持锁
  */
+#include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -39,6 +40,38 @@ const light_preset_t *light_preset_by_key(const char *key)
     for (int i = 0; i < light_preset_count(); i++)
         if (strcmp(s_presets[i].key, key) == 0) return &s_presets[i];
     return NULL;
+}
+
+/* ---- 日志语义化：动作枚举/arg -> 中文描述 ---- */
+const char *light_action_name(light_action_t act)
+{
+    switch (act) {
+    case LIGHT_ACT_ON:       return "开灯";
+    case LIGHT_ACT_OFF:      return "关灯";
+    case LIGHT_ACT_TOGGLE:   return "切换开关";
+    case LIGHT_ACT_DIM:      return "设亮度";
+    case LIGHT_ACT_DIM_UP:   return "调亮";
+    case LIGHT_ACT_DIM_DOWN: return "调暗";
+    case LIGHT_ACT_TEMP:     return "设色温";
+    case LIGHT_ACT_COLOR:    return "设颜色";
+    case LIGHT_ACT_PRESET:   return "预设";
+    default:                 return "未知动作";
+    }
+}
+
+void light_action_desc(light_action_t act, int arg, char *buf, size_t n)
+{
+    if (!buf || n == 0) return;
+    if (act == LIGHT_ACT_PRESET) {
+        const light_preset_t *p = light_preset_at(arg);
+        snprintf(buf, n, "预设:%s", p ? p->name : "未知预设");
+    } else if (act == LIGHT_ACT_DIM) {
+        snprintf(buf, n, "亮度:%d%%", arg);
+    } else if (act == LIGHT_ACT_TEMP) {
+        snprintf(buf, n, "色温:%dK", arg);
+    } else {
+        snprintf(buf, n, "%s", light_action_name(act));
+    }
 }
 
 esp_err_t light_mgr_init(void)

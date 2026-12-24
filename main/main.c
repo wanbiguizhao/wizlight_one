@@ -355,15 +355,20 @@ static vc_result_t vc_ncnn_recognize(const int16_t *utt, int utt_n, float *feat)
 
     vc_result_t r = vc_model_infer(feat, frames);
     int64_t t2 = esp_timer_get_time();
-    ESP_LOGI(TAG, ">>> infer: room=%d act=%d param=%d conf=%.3f frames=%d "
+    const char *room_name = vc_bridge_room_name(r.room_id);
+    if (!room_name) room_name = "无效";
+    ESP_LOGI(TAG, ">>> infer: 房间=%s 动作=%s 参数=%s conf=%.3f frames=%d "
              "infer_us=%u frontend_us=%llu",
-             r.room_id, r.action_id, r.param_id, r.confidence, r.frames,
+             room_name, vc_bridge_action_name(r.action_id),
+             vc_bridge_param_name(r.param_id), r.confidence, r.frames,
              r.infer_us, (unsigned long long)(t1 - t0));
-    /* 诊断：被阈值/无效类过滤时，把三头置信度与原始 id 打出来，便于判断是模型没识别到
+    /* 诊断：被阈值/无效类过滤时，把三头置信度打出来（语义名），便于判断是模型没识别到
      * 还是阈值过严；下方 bridge 只在 valid=1 时才执行。 */
-    ESP_LOGI(TAG, "    scores: room_id=%d(%.3f) act=%d(%.3f) param=%d(%.3f) valid=%d",
-             r.room_id, r.room_conf, r.action_id, r.action_conf,
-             r.param_id, r.param_conf, r.valid);
+    ESP_LOGI(TAG, "    scores: 房间=%s(%.3f) 动作=%s(%.3f) 参数=%s(%.3f) %s",
+             room_name, r.room_conf,
+             vc_bridge_action_name(r.action_id), r.action_conf,
+             vc_bridge_param_name(r.param_id), r.param_conf,
+             r.valid ? "有效" : "拒识");
     ESP_LOGI(TAG, "    level: rms=%.1f dBFS peak=%.3f",
              vc_frontend_last_rms_db(), vc_frontend_last_peak());
     ESP_LOGI(TAG, "    frontend=%.1f ms infer=%.1f ms total=%.1f ms",
@@ -531,8 +536,8 @@ static void voice_wake_ncnn_loop(void)
             rec_capture_tap(res->data, res->data_size / sizeof(int16_t));
 
         if (res->wakeup_state == WAKENET_DETECTED) {
-            ESP_LOGI(TAG, ">>> Wake word detected (index=%d); enter command state",
-                     res->wake_word_index);
+            ESP_LOGI(TAG, ">>> Wake word detected ('%s'); enter command state",
+                     wake_words ? wake_words : "?");
             cmd_mode = true;
             vc_endpoint_reset(&ep);
 #if VC_WAKE_CMD_WINDOW_MS > 0

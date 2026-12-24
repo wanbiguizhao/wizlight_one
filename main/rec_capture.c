@@ -163,9 +163,10 @@ static void emit(uint8_t *buf, int n_samples, bool truncated,
     strncpy(clip->backend, s_backend, sizeof(clip->backend) - 1);
     strncpy(clip->trigger, trigger ? trigger : "?", sizeof(clip->trigger) - 1);
 
-    ESP_LOGI(TAG, "clip %s: %u ms%s recognized=%d -> upload queue",
+    ESP_LOGI(TAG, "clip %s: %u ms%s 识别=%s -> upload queue",
              clip->clip_id, (unsigned)clip->dur_ms,
-             truncated ? " (truncated)" : "", label->recognized);
+             truncated ? " (truncated)" : "",
+             label->recognized ? "已识别" : "拒识");
 
     if (s_sink) {
         s_sink(clip);                          /* 所有权移交，sink 负责释放 */
@@ -214,9 +215,9 @@ esp_err_t rec_capture_init(const char *backend)
         return ESP_ERR_NO_MEM;
     }
     s_inited = true;
-    ESP_LOGI(TAG, "recorder ready: backend=%s enable=%d policy=%s pre=%dms max=%dms",
-             s_backend, s_cfg.enable,
-             s_cfg.policy == REC_POLICY_ALL ? "all" : "recognized",
+    ESP_LOGI(TAG, "recorder ready: backend=%s 开关=%s 策略=%s pre=%dms max=%dms",
+             s_backend, s_cfg.enable ? "开" : "关",
+             s_cfg.policy == REC_POLICY_ALL ? "全部段" : "仅识别成功",
              REC_PRE_ROLL_MS, REC_MAX_MS);
     return ESP_OK;
 }

@@ -27,6 +27,10 @@ bool vc_bridge_apply(const vc_result_t *r);
 /* 房间 id -> 灯表使用的中文房间名（找不到返回 NULL）。 */
 const char *vc_bridge_room_name(int room_id);
 
+/* 动作/参数 id -> 中文语义（日志用，越界或负值返回 "无效"）。 */
+const char *vc_bridge_action_name(int action_id);
+const char *vc_bridge_param_name(int param_id);
+
 /* 动作 + 参数 id -> light_mgr 动作枚举与 arg（预设索引/相对亮度）。 */
 bool vc_bridge_map_action(int action_id, int param_id,
                          light_action_t *out_act, int *out_arg);
