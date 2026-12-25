@@ -313,17 +313,21 @@ void rec_capture_tap(const int16_t *pcm, int n)
     int head = PRE_SAMPLES - s_pre_pos;
     if (n <= head) {
         memcpy(s_pre + s_pre_pos, src, n * sizeof(int16_t));
+        s_pre_pos = (s_pre_pos + n) % PRE_SAMPLES;
     } else {
         memcpy(s_pre + s_pre_pos, src, head * sizeof(int16_t));
         const int16_t *tail = src + head;      /* 回绕段源指针必须越过 head */
         int rest = n - head;
-        if (rest > PRE_SAMPLES) {              /* 极端大块：只留尾部 */
+        if (rest > PRE_SAMPLES) {              /* 极端大块：整环只留尾部样本 */
             tail += rest - PRE_SAMPLES;
             rest = PRE_SAMPLES;
+            memcpy(s_pre, tail, rest * sizeof(int16_t));
+            s_pre_pos = 0;                     /* 整环被尾部样本线性覆盖，环形起点重置 */
+        } else {
+            memcpy(s_pre, tail, rest * sizeof(int16_t));
+            s_pre_pos = (s_pre_pos + n) % PRE_SAMPLES;
         }
-        memcpy(s_pre, tail, rest * sizeof(int16_t));
     }
-    s_pre_pos = (s_pre_pos + n) % PRE_SAMPLES;
     s_pre_fill += n;
     if (s_pre_fill > PRE_SAMPLES) s_pre_fill = PRE_SAMPLES;
 

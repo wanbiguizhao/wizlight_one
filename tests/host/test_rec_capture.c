@@ -8,7 +8,7 @@
  *   - WAV 44 字节头逐字段正确性（与服务器 validate() 契约一致）
  *   - clip_id 格式：<mac后6位>_<boot4位>_<seq4位>，seq 单调递增
  *   - pre-roll 环形缓冲：奇数块回绕、超大块只留尾部、时间序拷贝
- *   - 能量 VAD：>=250ms 语音 + 600ms 静音自动收段；pre-roll 不参与判停
+ *   - 能量 VAD：>=250ms 语音 + 800ms 静音自动收段；pre-roll 不参与判停
  *   - 10s 硬上限截断（truncated）；5s 无语音丢弃；<250ms 语音丢弃
  *   - finish 强制收段 / 连续 begin 先收上一段 / 关闭开关立即收段
  *   - policy=recognized 过滤；mark 预标注透传；submit 超长钳位
@@ -205,16 +205,17 @@ static void t05_preroll_wrap_and_vad(void)
     CHECK(rec_capture_active(), "begin 后应截取中");
     tap_tone_ms(300);                            /* 语音 300ms >= 250 */
     CHECK(rec_capture_active(), "语音期不应收段");
-    tap_silence_ms(600);                         /* 尾静音 600ms 判停 */
-    CHECK(!rec_capture_active(), "600ms 静音应自动收段");
+    tap_silence_ms(800);                         /* 尾静音 800ms 判停 */
+    CHECK(!rec_capture_active(), "800ms 静音应自动收段");
     rec_clip_t *c = take();
     CHECK(c != NULL, "VAD 应出段");
     if (!c) return;
-    CHECK(c->dur_ms == (PRE_N + 4800 + 9600) / 16, "dur=%u want 1220", c->dur_ms);
+    /* 语音 300ms=4800 样本，尾静音 800ms=12800 样本 */
+    CHECK(c->dur_ms == (PRE_N + 4800 + 12800) / 16, "dur=%u want 1420", c->dur_ms);
     CHECK(memcmp((uint8_t *)c->wav + HDR, stream + 7000 - PRE_N, PRE_N * 2) == 0,
           "pre-roll 应为时间序的最后 320ms（回绕拷贝正确）");
     CHECK(!c->truncated && strcmp(c->trigger, "hiesp") == 0, "trigger/truncated");
-    check_wav(c, (PRE_N + 14400) * 2);
+    check_wav(c, (PRE_N + 4800 + 12800) * 2);
     check_id(c);
     rec_clip_free(c);
 }
@@ -227,7 +228,7 @@ static void t06_preroll_bigchunk(void)
     rec_capture_tap(big, 8000);
     rec_capture_begin("hiesp");
     tap_tone_ms(300);
-    tap_silence_ms(600);
+    tap_silence_ms(800);
     rec_clip_t *c = take();
     CHECK(c != NULL, "大块 pre-roll 后应正常出段");
     if (!c) return;
@@ -394,7 +395,7 @@ static void t15_dump_fixtures(const char *dir)
 
     rec_capture_begin("hiesp");                  /* 实时链路：pre-roll+VAD */
     tap_tone_ms(400);
-    tap_silence_ms(600);
+    tap_silence_ms(800);
     c = take();
     if (c) { dump_clip(dir, "fixture_live", c); rec_clip_free(c); }
 
