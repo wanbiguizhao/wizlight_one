@@ -269,6 +269,10 @@ SSID/密码后的唯一远程救回手段。
 
 | 文档 | 内容 |
 |---|---|
+| `requirements.md` | 项目级需求规格、用户场景、非功能需求与需求追踪 |
+| `design-overview.md` | 概要设计：总体架构、模块划分、任务模型、端到端数据流与选型 |
+| `design-detail.md` | 详细设计：模块结构、状态机、常量、NVS 布局、二次开发切入点 |
+| `deployment.md` | 部署运维：硬件、编译烧录、服务部署、网络防火墙、自检与排障 |
 | `esp-idf-environment.md` | Windows 编译环境初始化要点 |
 | `voice-upload-requirements.md` / `voice-upload-usage.md` | 录音采集需求定稿 / 操作手册 |
 | `recording-quota.md` | 补录配额表口径（A/B/C 三条件设计） |
