@@ -37,6 +37,12 @@
 #include "rec_discovery.h"
 #include "rec_upload.h"
 #include "lwip/inet.h"
+#include "vc_config.h"
+
+#if VC_VOICE_BACKEND_ASR
+#include "asr_client.h"
+#include "asr_discovery.h"
+#endif
 
 static const char *TAG = "CONSOLE";
 
@@ -343,6 +349,81 @@ static int rec_cmd(int argc, char **argv)
     return 1;
 }
 
+#if VC_VOICE_BACKEND_ASR
+/* ---------- asr 子命令（局域网 ASR 主机链路） ---------- */
+static void asr_usage(void)
+{
+    printf("用法:\n"
+           "  asr status                  ASR 主机地址/在线状态/识别统计\n"
+           "  asr server [ip [port]]      查看/手动设置 ASR 主机（省略 port=8391）\n"
+           "  asr discover                立即广播重新发现 ASR 主机（阻塞数秒）\n");
+}
+
+static int asr_cmd_status(void)
+{
+    asr_client_stats_t st; asr_client_get_stats(&st);
+    asr_server_t srv;      asr_client_get_host(&srv);
+
+    if (srv.valid) {
+        struct in_addr a = { .s_addr = srv.ip };
+        printf("ASR 主机: %s:%u  %s\n", inet_ntoa(a), (unsigned)srv.port,
+               srv.online ? "在线" : "离线/未校验");
+    } else {
+        printf("ASR 主机: 未发现（asr discover 或 asr server <ip> 设置）\n");
+    }
+    printf("识别: submitted=%u recognized=%u failed=%u rejected=%u\n",
+           (unsigned)st.submitted, (unsigned)st.recognized,
+           (unsigned)st.failed, (unsigned)st.rejected);
+    if (st.last_err[0]) printf("最近错误: %s\n", st.last_err);
+    return 0;
+}
+
+static int asr_cmd(int argc, char **argv)
+{
+    if (argc < 2) { asr_usage(); return 1; }
+    const char *sub = argv[1];
+
+    if (strcmp(sub, "status") == 0) return asr_cmd_status();
+    if (strcmp(sub, "server") == 0) {
+        if (argc < 3) {
+            asr_server_t srv; asr_client_get_host(&srv);
+            if (srv.valid) {
+                struct in_addr a = { .s_addr = srv.ip };
+                printf("当前 ASR 主机: %s:%u（%s）\n", inet_ntoa(a), (unsigned)srv.port,
+                       srv.online ? "在线" : "离线/未校验");
+            } else {
+                printf("尚未配置主机；asr server <ip> [port] 或 asr discover\n");
+            }
+            return 0;
+        }
+        uint32_t ip = 0;
+        if (inet_aton(argv[2], (struct in_addr *)&ip) == 0 || ip == 0) {
+            printf("非法 IP '%s'\n", argv[2]); return 1;
+        }
+        int port = (argc >= 4) ? atoi(argv[3]) : ASR_HTTP_PORT_DEFAULT;
+        if (port <= 0 || port > 65535) { printf("非法端口 '%s'\n", argv[3]); return 1; }
+        asr_discovery_set(ip, (uint16_t)port);
+        printf("已设置 ASR 主机 %s:%d（下次识别前自动健康检查）\n", argv[2], port);
+        return 0;
+    }
+    if (strcmp(sub, "discover") == 0) {
+        if (!wifi_app_is_connected()) { printf("WiFi 未连接，先 wifi connect\n"); return 1; }
+        printf("广播发现中（最多约 4 秒）...\n");
+        asr_server_t srv;
+        if (asr_discovery_resolve(&srv, true)) {
+            struct in_addr a = { .s_addr = srv.ip };
+            printf("发现 ASR 主机: %s:%u\n", inet_ntoa(a), (unsigned)srv.port);
+            return 0;
+        }
+        printf("未发现主机：确认 asr_server 已运行、防火墙已放行、无 AP 隔离\n");
+        return 1;
+    }
+    printf("未知子命令 '%s'\n", sub);
+    asr_usage();
+    return 1;
+}
+#endif
+
 /* ---------- restart ---------- */
 static int restart_cmd(int argc, char **argv)
 {
@@ -371,6 +452,14 @@ esp_err_t console_app_start(void)
             .hint    = "status | on | off | policy all|recognized | server [ip [port]] | discover",
             .func    = &rec_cmd,
         },
+#if VC_VOICE_BACKEND_ASR
+        {
+            .command = "asr",
+            .help    = "局域网 ASR 主机：status / server / discover",
+            .hint    = "status | server [ip [port]] | discover",
+            .func    = &asr_cmd,
+        },
+#endif
         {
             .command = "restart",
             .help    = "重启设备（WiFi 凭据已保存在 NVS，不会丢失）",

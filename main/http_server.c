@@ -24,6 +24,11 @@
 #include "rec_capture.h"
 #include "rec_discovery.h"
 #include "rec_upload.h"
+#include "vc_config.h"
+#if VC_VOICE_BACKEND_ASR
+#include "asr_client.h"
+#include "asr_discovery.h"
+#endif
 
 static const char *TAG = "HTTP";
 
@@ -231,6 +236,24 @@ static esp_err_t get_status(httpd_req_t *req)
     cJSON_AddNumberToObject(rs, "port", srv.port);
     cJSON_AddBoolToObject(rs, "valid", srv.valid);
     cJSON_AddBoolToObject(rs, "online", srv.online);
+
+#if VC_VOICE_BACKEND_ASR
+    /* 局域网 ASR 主机链路状态 */
+    asr_client_stats_t ast; asr_client_get_stats(&ast);
+    asr_server_t       asrv; asr_client_get_host(&asrv);
+    cJSON *asr = cJSON_AddObjectToObject(root, "asr");
+    cJSON_AddNumberToObject(asr, "submitted", ast.submitted);
+    cJSON_AddNumberToObject(asr, "recognized", ast.recognized);
+    cJSON_AddNumberToObject(asr, "failed", ast.failed);
+    cJSON_AddNumberToObject(asr, "rejected", ast.rejected);
+    cJSON_AddStringToObject(asr, "last_err", ast.last_err);
+    cJSON *asrh = cJSON_AddObjectToObject(asr, "server");
+    struct in_addr aa = { .s_addr = asrv.ip };
+    cJSON_AddStringToObject(asrh, "ip", asrv.valid ? inet_ntoa(aa) : "");
+    cJSON_AddNumberToObject(asrh, "port", asrv.port);
+    cJSON_AddBoolToObject(asrh, "valid", asrv.valid);
+    cJSON_AddBoolToObject(asrh, "online", asrv.online);
+#endif
 
     char *s = cJSON_PrintUnformatted(root);
     send_json(req, 200, s ? s : "{}");

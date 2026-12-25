@@ -1,8 +1,8 @@
 # wizlight_one — ESP32-S3 语音 + Web 控制 WiZ 灯（局域网 UDP）
 
 单颗 **INMP441** 麦克风，语音后端**编译期三选一**：
-**esp-sr 命令词**（WakeNet + MultiNet mn6_cn，默认）/ **自训练 ncnn 三头分类**（常开）/
-**WakeNet + ncnn 混合**（唤醒门控）。识别到指令后通过 **WiZ UDP 本地协议（端口 38899）**
+**esp-sr 命令词**（WakeNet + MultiNet mn6_cn，默认）/ **WakeNet + ncnn 混合**（legacy，唤醒门控）/
+**局域网 ASR 主机**（切句上传主机识别）。识别到指令后通过 **WiZ UDP 本地协议（端口 38899）**
 控制真实 WiZ 灯；同时内置 **Web 控制台**（WiFi + HTTP + REST API），可发现/添加/编辑/删除灯、
 开关/调光/色温/预设，全程局域网本地，无云端依赖。
 
@@ -38,6 +38,8 @@ wizlight_one/
 │   ├── rec_capture.c / .h    # 录音截取：pre-roll 320ms + 静音判停 + WAV 封装
 │   ├── rec_discovery.c / .h  # 采集服务器发现：UDP 38901 广播 + NVS 缓存 + 健康检查
 │   ├── rec_upload.c / .h     # 上传任务：HTTP multipart + CRC32 + 幂等 + 8 段离线队列
+│   ├── asr_discovery.c / .h  # ASR 主机发现：UDP 38902 广播 + NVS 缓存 + 健康检查
+│   ├── asr_client.c / .h      # ASR 识别客户端：multipart 上传 + 响应解析 + 动作映射
 │   ├── voice_model/          # 自训练 ncnn 后端（详见其 README.md）
 │   │   ├── vc_config.h       # 后端开关宏
 │   │   ├── cmd_model.cpp/.h  # ncnn 推理封装、softmax、阈值/结构化解码
@@ -50,6 +52,7 @@ wizlight_one/
 │   └── main.c                # 集成：nvs→wifi→http→按后端条件编译三套语音循环
 ├── tools/
 │   ├── clip_server/          # 采集服务器（Python 标准库，零依赖）+ 标注导出 + 配额抽样
+│   ├── asr_server/           # 局域网 ASR 主机：UDP 发现 + HTTP 识别 + 意图槽位解析
 │   └── asr_eval/             # sherpa-onnx SenseVoice 离线转写评测（PC CPU）
 ├── tests/
 │   ├── run_all.ps1           # 一键测试入口（固件 host + 服务器契约）
@@ -86,15 +89,21 @@ wizlight_one/
 | 后端 | 编译参数 | 链路 | 模型 |
 |---|---|---|---|
 | esp-sr 命令词（默认） | `-DVC_VOICE_BACKEND=espsr` | WakeNet 唤醒 + MultiNet(mn6_cn) 命令词 | Flash `model` 分区 |
-| 自训练 ncnn（常开） | `-DVC_VOICE_BACKEND=ncnn` | 能量 VAD 切句 → Fbank → DS-CNN 三头分类 | `model.ncnn.*` 嵌入 Flash（FP32） |
-| WakeNet + ncnn 混合 | `-DVC_VOICE_BACKEND=wake_ncnn` | 唤醒门控 → 命中后 PCM 交 ncnn 识别 | WakeNet 走 `model` 分区 + ncnn 嵌入 |
+| WakeNet + ncnn 混合（legacy） | `-DVC_VOICE_BACKEND=wake_ncnn` | 唤醒门控 → 命中后 PCM 交 ncnn 识别 | WakeNet 走 `model` 分区 + ncnn 嵌入 |
+| 局域网 ASR 主机 | `-DVC_VOICE_BACKEND=asr` | WakeNet 门控 → 切句 → 整句 WAV 上传主机识别 | 端侧无识别模型；主机 sherpa-onnx SenseVoice |
+
+> 已下架：纯常开自训练 ncnn 后端（`-DVC_VOICE_BACKEND=ncnn`，能量 VAD 常开监听）。
+> ASR 主机方案（同步/异步选型、新旧设备兼容、发现协议、协议规格）见
+> **`docs/asr-server-design.md`**；主机服务在 `tools/asr_server/`。
 
 - 也可 `idf.py menuconfig` → **WizLight Voice → Voice backend** 图形选择。
 - 命令行 `-D` 优先于落盘 `sdkconfig`；**切换后端先 `idf.py fullclean`**，避免旧目标文件残留。
-- 启动日志 `backend:` / `config:` 行即所选后端；ncnn 权重字节数应为 **156852 B**。
+- 启动日志 `backend:` / `config:` 行即所选后端；wake_ncnn 的 ncnn 权重字节数应为 **156852 B**。
 - **wake_ncnn 行为（B 方案）**：待机只听唤醒词；命中后绿灯进入命令态，
   **识别完一条立即熄灯收段回待机**，不留免唤醒宽限；`VC_WAKE_CMD_WINDOW_MS`（5s，`main.c`）
   只兜底"唤醒后一直不说命令"的空闲超时。混合链路不加载 mn6（省 ~3.6MB spiffs）。
+- **asr 行为**：待机只听唤醒词；命中后绿灯切句上传，主机返回结构化意图后下发；
+  主机不可达/引擎 503 时蓝灯回待机，不阻塞音频循环。
 - ncnn 模型细节、资源预算、上板核对清单见 **`main/voice_model/README.md`**。
 
 ## 四、编译与烧录（IDF v6.0.2）
@@ -108,7 +117,8 @@ idf.py -p COMx flash monitor  # 烧录 app + model 分区，串口监视
 
 # 换后端（先 fullclean）：
 idf.py fullclean
-idf.py -DVC_VOICE_BACKEND=wake_ncnn build flash monitor
+idf.py -DVC_VOICE_BACKEND=wake_ncnn build flash monitor   # legacy 混合
+idf.py -DVC_VOICE_BACKEND=asr      build flash monitor   # 局域网 ASR 主机
 ```
 
 > espsr 后端首次 `build` 会用 `movemodel.py` 把 wn9_hiesp + mn6_cn + fst + vadnet + nsnet
@@ -265,6 +275,7 @@ SSID/密码后的唯一远程救回手段。
 | `real-clip-training-ingest.md` | 真实录音导入训练集的列契约与过滤规则 |
 | `training-agent-handoff.md` | 融合训练交接（open/close pilot） |
 | `baseline.md` / `model-integration.md` | 模型基线 / 集成记录 |
+| `asr-server-design.md` | 局域网 ASR 主机方案：同步选型、新旧设备兼容、发现协议、协议规格 |
 | `main/voice_model/README.md` | ncnn 后端编译、资源预算、上板核对清单 |
 
 ## 十、REST API（8 组，供 Web 使用）

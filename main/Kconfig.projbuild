@@ -21,19 +21,33 @@ choice VC_VOICE_BACKEND
     default VC_VOICE_BACKEND_ESPSR
     help
       espsr      : 原有 esp-sr 链路（WakeNet + MultiNet mn6_cn 命令词），保留不动。
-      ncnn       : 自训练离线 ncnn 模型（能量 VAD + Fbank + DS-CNN 三头分类），常开监听。
-      wake_ncnn  : 混合：esp-sr WakeNet 唤醒门控，命中后交自训练 ncnn 模型识别。
+      wake_ncnn  : 混合：esp-sr WakeNet 唤醒门控，命中后交自训练 ncnn 模型识别（legacy）。
+      asr        : 局域网 ASR 主机：WakeNet 门控，一句 PCM 上传主机做意图识别并回传结果。
 
 config VC_VOICE_BACKEND_ESPSR
     bool "esp-sr command words (WakeNet + MultiNet)"
 
-config VC_VOICE_BACKEND_NCNN
-    bool "Self-trained ncnn model (always-on)"
-
 config VC_VOICE_BACKEND_WAKE_NCNN
-    bool "WakeNet wake-word + self-trained ncnn"
+    bool "WakeNet wake-word + self-trained ncnn (legacy)"
+
+config VC_VOICE_BACKEND_ASR
+    bool "LAN ASR host (WakeNet gating + audio upload)"
 
 endchoice
+
+menu "WizLight ASR Host"
+
+config WIZASR_UDP_PORT
+    int "ASR host discovery UDP broadcast port"
+    default 38902
+    help
+      避开 WiZ 的 38899/38900 与采集服务器 38901。需与 asr_server --udp-port 一致。
+
+config WIZASR_HTTP_PORT
+    int "ASR host HTTP port (fallback when offer omits it)"
+    default 8391
+
+endmenu
 
 endmenu
 

@@ -9,8 +9,8 @@
  *     经 sink 回调移交上传队列（所有权转移，sink 负责 rec_clip_free）。
  *
  * 两种入段方式：
- *   1) 实时截取：begin() -> tap()... -> 自动收段 / finish()（espsr / wake_ncnn 后端）
- *   2) 整段提交：submit()（ncnn 常开后端，vc_endpoint 已切好句）
+ *   1) 实时截取：begin() -> tap()... -> 自动收段 / finish()（espsr / wake_ncnn / asr 后端）
+ *   2) 整段提交：submit()（legacy ncnn 链路，vc_endpoint 已切好句）
  *
  * 线程约定：tap/begin/mark/finish/submit 只允许语音主循环单线程调用；
  * 配置开关与统计读取可跨线程（标志位/计数为 informational）。
@@ -55,7 +55,7 @@ typedef struct {
     void       *wav;
     size_t      bytes;            /* 44 + PCM 字节数 */
     char        clip_id[32];      /* <mac后6位hex>_<boot4位>_<seq4位> */
-    char        backend[16];      /* espsr / ncnn / wake_ncnn */
+    char        backend[16];      /* espsr / wake_ncnn / asr（legacy: ncnn） */
     char        trigger[16];      /* hiesp=唤醒触发 cont=窗口内续句 vad=常开切句 */
     uint32_t    dev_ms;           /* 设备单调时钟（段起点，无 RTC，仅相对参考） */
     uint32_t    dur_ms;

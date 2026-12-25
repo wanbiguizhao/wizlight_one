@@ -6,12 +6,13 @@
  *  [espsr 默认] INMP441 -> AFE(esp-sr) -> WakeNet 命中 -> MultiNet(mn6_cn)
  *              -> 命令 id -> voice_commands 映射 (room, action, arg) -> light_mgr -> wiz_udp
  *
- *  [ncnn]      INMP441 -> 能量 VAD 切句 -> Fbank -> 自训练 DS-CNN 三头分类
- *              -> room/action/param -> vc_bridge 映射 -> light_mgr -> wiz_udp（常开监听）
- *
  *  [wake_ncnn] INMP441 -> AFE WakeNet 唤醒门控 -> 命中后 PCM 交自训练 ncnn 模型识别
- *              -> room/action/param -> vc_bridge 映射 -> light_mgr -> wiz_udp
+ *              -> room/action/param -> vc_bridge 映射 -> light_mgr -> wiz_udp（legacy）
  *
+ *  [asr]       INMP441 -> AFE WakeNet 唤醒门控 -> 能量 VAD 切句 -> 整句 WAV 上传
+ *              局域网 ASR 主机 -> 结构化意图结果 -> light_mgr -> wiz_udp
+ *
+ * 历史：纯常开自训练 ncnn 后端（-DVC_VOICE_BACKEND=ncnn）已下架。
  * 网络/Web/NVS/LED 初始化三套后端共用。
  */
 #include <string.h>
@@ -41,14 +42,14 @@
 /* 录音上传：后端短名（随 clip 元数据上传，标注/导出按后端区分预标注） */
 #if VC_VOICE_BACKEND_WAKE_NCNN
 #define REC_BACKEND_SHORT "wake_ncnn"
-#elif VC_VOICE_BACKEND_NCNN
-#define REC_BACKEND_SHORT "ncnn"
+#elif VC_VOICE_BACKEND_ASR
+#define REC_BACKEND_SHORT "asr"
 #else
 #define REC_BACKEND_SHORT "espsr"
 #endif
 
-/* 用到 esp-sr AFE / WakeNet 的后端：纯 espsr，以及 wake_ncnn 混合链路 */
-#if VC_VOICE_BACKEND_ESPSR || VC_VOICE_BACKEND_WAKE_NCNN
+/* 用到 esp-sr AFE / WakeNet 的后端：espsr、wake_ncnn 混合链路、asr 主机链路 */
+#if VC_VOICE_BACKEND_ESPSR || VC_VOICE_BACKEND_WAKE_NCNN || VC_VOICE_BACKEND_ASR
 #include "esp_afe_sr_models.h"
 #include "esp_afe_config.h"
 #include "esp_afe_sr_iface.h"
@@ -70,6 +71,11 @@
 #include "vc_frontend.h"
 #include "vc_endpoint.h"
 #include "vc_bridge.h"
+#endif
+
+#if VC_VOICE_BACKEND_ASR
+#include "vc_endpoint.h"
+#include "asr_client.h"
 #endif
 
 static const char *TAG = "WIZLIGHT";
@@ -401,46 +407,6 @@ static void rec_label_from_vc(const vc_result_t *r, rec_label_t *l)
     }
 }
 
-/* 后端 B：自训练 ncnn 模型（能量 VAD 常开监听 -> Fbank -> 三头分类） */
-static void voice_ncnn_loop(void)
-{
-    if (vc_ncnn_model_load() != 0) return;
-
-    int16_t *utt = heap_caps_malloc(VC_UTT_SAMPLES * sizeof(int16_t),
-                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    float *feat = heap_caps_malloc(VC_FEAT_MAX_FRAMES * VC_FEAT_DIM * sizeof(float),
-                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    uint32_t *i2s32 = heap_caps_malloc(VC_BLOCK_SAMPLES * sizeof(uint32_t),
-                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    int16_t *block = heap_caps_malloc(VC_BLOCK_SAMPLES * sizeof(int16_t),
-                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!utt || !feat || !i2s32 || !block) {
-        ESP_LOGE(TAG, "No memory for ncnn buffers");
-        return;
-    }
-
-    vc_endpoint_t ep;
-    vc_endpoint_init(&ep, utt, VC_UTT_SAMPLES);
-
-    ESP_LOGI(TAG, "Listening for command (self-trained model, always-on)...");
-    for (;;) {
-        size_t bytes = 0;
-        if (i2s_channel_read(s_rx_chan, i2s32, VC_BLOCK_SAMPLES * sizeof(uint32_t),
-                             &bytes, portMAX_DELAY) != ESP_OK) continue;
-        int n = bytes / sizeof(uint32_t);
-        for (int i = 0; i < n; i++)
-            block[i] = (int16_t)((i2s32[i] >> 16) & 0xFFFF);
-
-        int utt_n = vc_endpoint_feed(&ep, block, n);
-        if (utt_n <= 0) continue;
-        vc_result_t r = vc_ncnn_recognize(utt, utt_n, feat);
-        /* 常开后端无唤醒门控：endpoint 切好的整句直接提交录音（自带预录/尾音） */
-        rec_label_t rl;
-        rec_label_from_vc(&r, &rl);
-        rec_capture_submit(utt, utt_n, "vad", &rl);
-    }
-}
-
 #endif /* VC_VOICE_BACKEND_NCNN */
 
 /* ============================================================
@@ -586,6 +552,172 @@ static void voice_wake_ncnn_loop(void)
 
 #endif /* VC_VOICE_BACKEND_WAKE_NCNN */
 
+/* ============================================================
+ * 后端 D：局域网 ASR 主机（WakeNet 门控 + 一句 PCM 上传识别）
+ *
+ *  AFE 只跑 WakeNet；唤醒命中后把后续 PCM 交能量 VAD 切句，整句 WAV 同步
+ *  发给局域网 ASR 主机做意图识别，回传结构化结果后下发 light_mgr；
+ *  单条即回待机（与 wake_ncnn B 方案一致），下一条必须重新唤醒。
+ * ============================================================ */
+#if VC_VOICE_BACKEND_ASR
+
+/* 命令态空闲兜底（ms）：唤醒后一直不说命令，超过此时长熄灯回待机，防绿灯挂死。 */
+#define ASR_WAKE_CMD_WINDOW_MS 5000
+#define ASR_UTT_SAMPLES  (5760 * VC_EP_SAMPLE_RATE / 1000)
+
+/* 全局指令（房间为空）作用的房间，与 espsr 链路保持一致 */
+static const char *const s_asr_global_rooms[] = { "客厅", "餐厅", NULL };
+
+static void voice_asr_loop(void)
+{
+    /* 1) 加载 flash "model" 分区里的 WakeNet */
+    srmodel_list_t *models = esp_srmodel_init("model");
+    if (!models) {
+        ESP_LOGE(TAG, "Failed to init model partition 'model'.");
+        return;
+    }
+    char *wn_name = esp_srmodel_filter(models, ESP_WN_PREFIX, NULL);
+    if (!wn_name) {
+        ESP_LOGE(TAG, "No wake word model found.");
+        return;
+    }
+    char *wake_words = esp_srmodel_get_wake_words(models, wn_name);
+    ESP_LOGI(TAG, "WakeNet model: %s, wake words: %s", wn_name, wake_words ? wake_words : "?");
+
+    /* 2) AFE：单麦，关 aec/se，开 ns/vad/wakenet；不创建 MultiNet */
+    afe_config_t *afe_cfg = afe_config_init("M", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
+    if (!afe_cfg) { ESP_LOGE(TAG, "afe_config_init fail"); return; }
+    afe_cfg->aec_init        = false;
+    afe_cfg->se_init         = false;
+    afe_cfg->pcm_config.sample_rate = 16000;
+    afe_cfg->wakenet_init    = true;
+    afe_cfg->wakenet_model_name = wn_name;
+
+    const esp_afe_sr_iface_t *afe = esp_afe_handle_from_config(afe_cfg);
+    esp_afe_sr_data_t *afe_data = afe->create_from_config(afe_cfg);
+    if (!afe_data) { ESP_LOGE(TAG, "AFE create fail."); return; }
+    int feed_ch      = afe->get_feed_channel_num(afe_data);
+    int feed_samples = afe->get_feed_chunksize(afe_data);
+    ESP_LOGI(TAG, "AFE feed: %d samples x %d ch, %d Hz",
+             feed_samples, feed_ch, afe->get_samp_rate(afe_data));
+
+    int16_t  *feed_buf = heap_caps_malloc(feed_samples * sizeof(int16_t) * feed_ch,
+                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint32_t *i2s32    = heap_caps_malloc(feed_samples * sizeof(uint32_t),
+                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t  *utt      = heap_caps_malloc(ASR_UTT_SAMPLES * sizeof(int16_t),
+                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!feed_buf || !i2s32 || !utt) {
+        ESP_LOGE(TAG, "No memory for ASR buffers");
+        return;
+    }
+
+    /* 本机灯表快照（房间名随识别请求上送主机） */
+    light_cfg_t lc[MAX_LIGHTS];
+    int lcn = light_mgr_count();
+    for (int i = 0; i < lcn && i < MAX_LIGHTS; i++) lc[i] = *light_mgr_get(i);
+
+    vc_endpoint_t ep;
+    vc_endpoint_init(&ep, utt, ASR_UTT_SAMPLES);
+    bool cmd_mode = false;
+    int64_t cmd_window_end_ms = 0;
+
+    ESP_LOGI(TAG, "ASR host: waiting for wake word, then upload utterance...");
+    for (;;) {
+        int got = 0;
+        while (got < feed_samples) {
+            size_t bytes = 0;
+            if (i2s_channel_read(s_rx_chan, i2s32,
+                                (feed_samples - got) * sizeof(uint32_t),
+                                &bytes, portMAX_DELAY) != ESP_OK) continue;
+            int n = bytes / sizeof(uint32_t);
+            for (int i = 0; i < n; i++)
+                feed_buf[got + i] = (int16_t)((i2s32[i] >> 16) & 0xFFFF);
+            got += n;
+        }
+
+        afe->feed(afe_data, feed_buf);
+        afe_fetch_result_t *res = afe->fetch_with_delay(afe_data, 20 / portTICK_PERIOD_MS);
+        if (!res || res->ret_value != ESP_OK) continue;
+
+        /* 录音旁路：常喂 pre-roll；收段由退出分支 finish() 统一收尾。 */
+        if (res->data && res->data_size > 0)
+            rec_capture_tap(res->data, res->data_size / sizeof(int16_t));
+
+        if (res->wakeup_state == WAKENET_DETECTED) {
+            ESP_LOGI(TAG, ">>> Wake word detected ('%s'); enter command state",
+                     wake_words ? wake_words : "?");
+            cmd_mode = true;
+            vc_endpoint_reset(&ep);
+            cmd_window_end_ms = esp_timer_get_time() / 1000 + ASR_WAKE_CMD_WINDOW_MS;
+            led_set_green();
+            rec_capture_begin("hiesp");
+            continue;
+        }
+
+        if (!cmd_mode || !res->data || res->data_size <= 0) continue;
+
+        /* 命令窗口内：AFE PCM 交能量 VAD 切句 -> 整句上传主机识别 */
+        int n = res->data_size / sizeof(int16_t);
+        int utt_n = vc_endpoint_feed(&ep, res->data, n);
+        if (utt_n > 0) {
+            asr_result_t ar;
+            esp_err_t ae = asr_client_recognize(utt, utt_n, lc, lcn, &ar);
+
+            /* 录音预标注：主机转写 + 命中房间/动作 */
+            rec_label_t rl;
+            memset(&rl, 0, sizeof(rl));
+            rl.cmd_id = rl.action = rl.arg = -1;
+            rl.room_id = rl.action_id = rl.param_id = -1;
+            rl.recognized = ar.recognized;
+            snprintf(rl.mn_text, sizeof(rl.mn_text), "%.63s", ar.text);
+            if (ar.room[0]) strncpy(rl.room, ar.room, sizeof(rl.room) - 1);
+            rl.action = (int)ar.act;
+            rl.arg    = ar.arg;
+            rec_capture_mark(&rl);
+
+            bool ok = false;
+            if (ae == ESP_OK && ar.recognized) {
+                if (wifi_app_is_connected()) {
+                    if (ar.room[0]) {
+                        ok = (light_mgr_apply_room(ar.room, ar.act, ar.arg, NULL) == ESP_OK);
+                    } else {
+                        for (const char *const *gr = s_asr_global_rooms; *gr; gr++) {
+                            if (light_mgr_apply_room(*gr, ar.act, ar.arg, NULL) != ESP_OK) continue;
+                            ok = true;
+                        }
+                    }
+                } else {
+                    ESP_LOGW(TAG, "WiFi not connected; cannot control lights");
+                }
+            } else if (ae != ESP_OK) {
+                ESP_LOGW(TAG, "ASR host unreachable: %s", esp_err_to_name(ae));
+            }
+            ESP_LOGI(TAG, ">>> ASR: text='%s' room='%s' act=%d arg=%d conf=%.3f apply=%s",
+                     ar.text, ar.room, (int)ar.act, ar.arg, ar.confidence,
+                     ok ? "ok" : "no");
+
+            if (ok) led_set_red(); else led_set_blue();
+            /* B 方案：单条即回待机，下一条必须重新唤醒 */
+            cmd_mode = false;
+            led_off();
+            vc_endpoint_reset(&ep);
+            rec_capture_finish();
+        }
+
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        if (now_ms > cmd_window_end_ms) {
+            ESP_LOGI(TAG, "No command within fallback; back to wake word.");
+            cmd_mode = false;
+            vc_endpoint_reset(&ep);
+            led_off();
+            rec_capture_finish();
+        }
+    }
+}
+
+#endif /* VC_VOICE_BACKEND_ASR */
+
 /* ---------- 主程序 ---------- */
 void app_main(void)
 {
@@ -618,6 +750,10 @@ void app_main(void)
         ESP_LOGW(TAG, "rec capture init fail; recording disabled");
     }
 
+#if VC_VOICE_BACKEND_ASR
+    asr_client_init();
+#endif
+
     ESP_ERROR_CHECK(i2s_init());
 
     /* 启动镜像自检：打印后端标识与堆余量，便于串口核对烧录了正确的固件 */
@@ -625,21 +761,20 @@ void app_main(void)
 #if VC_VOICE_BACKEND_ESPSR
     ESP_LOGI(TAG, "config: ESP-SR WakeNet + MultiNet command words");
 #elif VC_VOICE_BACKEND_WAKE_NCNN
-    ESP_LOGI(TAG, "config: WakeNet wake-word gating + self-trained ncnn");
-#else
-    ESP_LOGI(TAG, "config: self-trained ncnn (always-on)");
+    ESP_LOGI(TAG, "config: WakeNet wake-word gating + self-trained ncnn (legacy)");
+#elif VC_VOICE_BACKEND_ASR
+    ESP_LOGI(TAG, "config: LAN ASR host (WakeNet gating + audio upload)");
 #endif
     ESP_LOGI(TAG, "heap: internal=%u B, PSRAM=%u B free",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     ESP_LOGI(TAG, "I2S + LED + Web ready.");
 
-/* 调度入口：WAKE_NCNN 优先级最高（混合链路复用 NCNN 识别侧函数，但主循环走唤醒门控）；
- * 其次纯 NCNN，最后默认 ESPSR。 */
+/* 调度入口：WAKE_NCNN / ASR 各自独立主循环；最后默认 ESPSR。 */
 #if VC_VOICE_BACKEND_WAKE_NCNN
     voice_wake_ncnn_loop();
-#elif VC_VOICE_BACKEND_NCNN
-    voice_ncnn_loop();
+#elif VC_VOICE_BACKEND_ASR
+    voice_asr_loop();
 #else
     voice_espsr_loop();
 #endif

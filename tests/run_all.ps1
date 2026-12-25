@@ -31,6 +31,12 @@ python -m unittest test_clip_server -v
 if ($LASTEXITCODE -ne 0) { $fail = 1 }
 Pop-Location
 
+Write-Host "`n== [3/3] asr_server 单元测试 =="
+Push-Location (Join-Path $root "tools\asr_server")
+python -m unittest test_asr_server -v
+if ($LASTEXITCODE -ne 0) { $fail = 1 }
+Pop-Location
+
 Write-Host ""
 if ($fail) { Write-Host "RESULT: FAIL"; exit 1 }
 Write-Host "RESULT: PASS"

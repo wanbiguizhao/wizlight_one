@@ -1,14 +1,18 @@
-# 语音后端编译说明（esp-sr 命令词 / 自训练 ncnn / WakeNet+ncnn 混合）
+# 语音后端编译说明（esp-sr 命令词 / WakeNet+ncnn 混合 / 局域网 ASR 主机）
 
 工程通过**编译期宏**三选一选择语音后端，三套链路互斥编译，互不影响。
+
+> 已下架：纯常开自训练 ncnn 后端（`VC_VOICE_BACKEND_NCNN` 独立链路，
+> `-DVC_VOICE_BACKEND=ncnn`，能量 VAD 常开监听）。其识别侧源文件仅由
+> wake_ncnn 混合链路复用。局域网 ASR 主机方案见 `docs/asr-server-design.md`。
 
 ## 后端选择
 
 | 后端 | 宏 / Kconfig | 链路 | 模型 |
 | --- | --- | --- | --- |
 | esp-sr 命令词（默认） | `VC_VOICE_BACKEND_ESPSR` | WakeNet + MultiNet(mn6_cn) 命令词 | Flash `model` 分区原模型 |
-| 自训练 ncnn（常开） | `VC_VOICE_BACKEND_NCNN` | 能量 VAD → Fbank → DS-CNN 三头分类 | `main/voice_model/model.ncnn.*`（FP32，嵌入 Flash） |
-| WakeNet + ncnn 混合 | `VC_VOICE_BACKEND_WAKE_NCNN` | esp-sr WakeNet 唤醒门控 → 命中后 PCM 交自训练 ncnn 识别 | WakeNet 走 Flash `model` 分区；ncnn 模型嵌入 Flash |
+| WakeNet + ncnn 混合（legacy） | `VC_VOICE_BACKEND_WAKE_NCNN` | esp-sr WakeNet 唤醒门控 → 命中后 PCM 交自训练 ncnn 识别 | WakeNet 走 Flash `model` 分区；ncnn 模型嵌入 Flash |
+| 局域网 ASR 主机 | `VC_VOICE_BACKEND_ASR` | WakeNet 门控 → 切句 → 整句 WAV 上传主机识别 | 端侧无识别模型；主机 sherpa-onnx SenseVoice |
 
 ## 编译命令
 
@@ -26,16 +30,16 @@ idf.py build
 idf.py -DVC_VOICE_BACKEND=espsr build
 ```
 
-### 2. 自训练 ncnn 模型模式（常开监听）
-
-```powershell
-idf.py -DVC_VOICE_BACKEND=ncnn build
-```
-
-### 3. WakeNet 唤醒 + 自训练 ncnn 混合模式
+### 2. WakeNet 唤醒 + 自训练 ncnn 混合模式（legacy）
 
 ```powershell
 idf.py -DVC_VOICE_BACKEND=wake_ncnn build
+```
+
+### 3. 局域网 ASR 主机模式
+
+```powershell
+idf.py -DVC_VOICE_BACKEND=asr build
 ```
 
 或 menuconfig 图形选择：
