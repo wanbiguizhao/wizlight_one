@@ -104,6 +104,23 @@ class TestIntent(unittest.TestCase):
         self.assertEqual(r.room, "")
         self.assertTrue(r.recognized)
 
+    def test_pinyin_room_label(self):
+        # 老链路灯表 room 存拼音：拼音标签解析成中文再匹配，回传原始拼音标签
+        py = ["zhu wo", "ke ting", "can ting", "zou lang"]
+        r = parse_intent("调亮餐厅的灯", rooms=py)
+        self.assertEqual(r.room, "can ting")
+        self.assertEqual(r.action, "dim_up")
+        r2 = parse_intent("客厅灯变成日光", rooms=py)
+        self.assertEqual(r2.room, "ke ting")
+        self.assertEqual(r2.action, "preset")
+        self.assertEqual(r2.arg, 0)
+
+    def test_pinyin_whitelist_restricts(self):
+        # 白名单只有客厅拼音，餐厅指令不命中
+        r = parse_intent("调亮餐厅的灯", rooms=["ke ting"])
+        self.assertEqual(r.room, "")
+        self.assertTrue(r.recognized)
+
     def test_noise_not_recognized(self):
         r = parse_intent("今天天气怎么样")
         self.assertFalse(r.recognized)

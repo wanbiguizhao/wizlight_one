@@ -18,6 +18,14 @@ from dataclasses import dataclass, field
 # 房间词表（与自训练模型时期的五房一致；可按灯表 whitelist 收窄）
 ROOMS = ["主卧", "客厅", "餐厅", "走廊", "次卧"]
 
+# 老链路灯表 room 字段存拼音（mn6_cn BPE 口径），ASR 转写是中文；
+# 拼音别名 -> 规范中文房间名（与固件 voice_commands.c s_room_py 反向对齐）。
+# 命中后回传灯表原始标签（拼音），固件 light_mgr 按 NVS 原值 strcmp 匹配。
+ROOM_PINYIN = {
+    "ke ting": "客厅", "can ting": "餐厅", "wo shi": "卧室",
+    "zhu wo": "主卧", "ci wo": "次卧", "zou lang": "走廊", "quan wu": "全屋",
+}
+
 # 预设模式词 -> 预设索引（顺序必须与固件 s_presets 一致）
 PRESETS = {
     "日光": 0, "日灯": 0, "日光灯": 0,
@@ -59,17 +67,22 @@ class Intent:
     preset_hit: str = ""
 
 
+def _canon_room(label: str) -> str:
+    """灯表标签 -> 规范中文；拼音别名查表，非拼音（自定义中文/英文）原样返回。"""
+    key = " ".join((label or "").lower().split())
+    return ROOM_PINYIN.get(key, label)
+
+
 def _match_room(text: str, whitelist: list[str] | None) -> str:
-    """返回命中的房间名；whitelist 非空时只在灯表已配置房间里找。"""
+    """返回命中的灯表原始标签；whitelist 非空时只在已配置房间里找。
+
+    灯表标签可能是老链路拼音（如 "can ting"），先解析成规范中文再与转写文本匹配；
+    命中后回传原始标签，保证固件按 NVS 原值 strcmp 能对上。
+    """
     candidates = whitelist if whitelist else ROOMS
-    for room in candidates:
-        if room and room in text:
-            return room
-    # 白名单模式下兜底：词表里的别名房间（如用户灯表填了“卧室”）
-    if whitelist:
-        for room in whitelist:
-            if room and room in text:
-                return room
+    for label in candidates:
+        if label and _canon_room(label) in text:
+            return label
     return ""
 
 
