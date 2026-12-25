@@ -275,7 +275,7 @@ SSID/密码后的唯一远程救回手段。
 | `real-clip-training-ingest.md` | 真实录音导入训练集的列契约与过滤规则 |
 | `training-agent-handoff.md` | 融合训练交接（open/close pilot） |
 | `baseline.md` / `model-integration.md` | 模型基线 / 集成记录 |
-| `asr-server-design.md` | 局域网 ASR 主机方案：同步选型、新旧设备兼容、发现协议、协议规格 |
+| `asr-requirements.md` / `asr-server-design.md` | 局域网 ASR 主机需求定稿 / 方案选型与协议规格 |
 | `main/voice_model/README.md` | ncnn 后端编译、资源预算、上板核对清单 |
 
 ## 十、REST API（8 组，供 Web 使用）
