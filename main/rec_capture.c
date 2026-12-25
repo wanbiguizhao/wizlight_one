@@ -52,6 +52,11 @@ static uint32_t    s_dev_ms   = 0;
 static char        s_trigger[16];
 static rec_label_t s_label;
 
+/* 最近一段实时链路已入队 clip 的句柄：主机识别结果回来可能晚于采集 VAD
+ * 收段，mark() 需要回写这个已入队段的标签。仅记录指针，不持有所有权；
+ * clip 在任意路径释放都会经 rec_clip_free() 清掉本句柄。 */
+static rec_clip_t *s_last_clip = NULL;
+
 /* 静音判停状态（只对 live 样本计数） */
 static int64_t     s_f_acc    = 0;             /* 帧内平方和（跨 tap 累积） */
 static int         s_f_n      = 0;
@@ -129,13 +134,17 @@ static void wav_header(uint8_t *p, uint32_t pcm_bytes)
 void rec_clip_free(rec_clip_t *clip)
 {
     if (!clip) return;
+    if (s_last_clip == clip) s_last_clip = NULL;   /* 释放即失效，避免悬空 */
     if (clip->wav) heap_caps_free(clip->wav);
     free(clip);
 }
 
-/* 收段公共出口：政策过滤 -> 组 clip -> sink（所有权转移）。buf 为 PSRAM。 */
+/* 收段公共出口：政策过滤 -> 组 clip -> sink（所有权转移）。buf 为 PSRAM。
+ * track=true（实时链路）时记录 clip 句柄，供事后 mark() 回写标签；
+ * submit() 整段提交标签已定型，传 false。 */
 static void emit(uint8_t *buf, int n_samples, bool truncated,
-                 const char *trigger, const rec_label_t *label, uint32_t dev_ms)
+                 const char *trigger, const rec_label_t *label, uint32_t dev_ms,
+                 bool track)
 {
     if (s_cfg.policy == REC_POLICY_RECOGNIZED && !label->recognized) {
         s_stats.dropped_policy++;
@@ -163,6 +172,8 @@ static void emit(uint8_t *buf, int n_samples, bool truncated,
     strncpy(clip->backend, s_backend, sizeof(clip->backend) - 1);
     strncpy(clip->trigger, trigger ? trigger : "?", sizeof(clip->trigger) - 1);
 
+    if (track) s_last_clip = clip;
+
     ESP_LOGI(TAG, "clip %s: %u ms%s 识别=%s -> upload queue",
              clip->clip_id, (unsigned)clip->dur_ms,
              truncated ? " (truncated)" : "",
@@ -179,6 +190,7 @@ static void emit(uint8_t *buf, int n_samples, bool truncated,
 static void finalize_active(void)
 {
     s_active = false;
+    s_last_clip = NULL;                          /* 本段结束，句柄随 emit 重新登记 */
     if (!s_buf) return;
 
     if (s_speech_ms < REC_MIN_SPEECH_MS) {
@@ -192,7 +204,7 @@ static void finalize_active(void)
     s_stats.captured++;
     uint8_t *buf = s_buf;
     s_buf = NULL;
-    emit(buf, s_cap_n, s_trunc, s_trigger, &s_label, s_dev_ms);
+    emit(buf, s_cap_n, s_trunc, s_trigger, &s_label, s_dev_ms, true);
 }
 
 /* ---------- 生命周期 ---------- */
@@ -229,6 +241,7 @@ void rec_capture_set_sink(rec_sink_fn fn) { s_sink = fn; }
 void rec_capture_begin(const char *trigger)
 {
     if (!s_inited || !s_cfg.enable) return;
+    s_last_clip = NULL;                          /* 新段开始，上一段句柄不再回写 */
     if (s_active) finalize_active();           /* 连续唤醒：先收上一段 */
 
     s_buf = heap_caps_malloc(WAV_HDR_LEN + MAX_SAMPLES * sizeof(int16_t),
@@ -267,7 +280,14 @@ bool rec_capture_active(void) { return s_active; }
 
 void rec_capture_mark(const rec_label_t *label)
 {
-    if (s_active && label) s_label = *label;
+    if (!label) return;
+    if (s_last_clip) {
+        /* 段已被采集 VAD 收段并入队：结果回来晚于封盘，直接回写已入队 clip。 */
+        s_last_clip->label = *label;
+    } else if (s_active) {
+        /* 仍在截取：写内部标签，收段时随 emit 拷贝进 clip。 */
+        s_label = *label;
+    }
 }
 
 void rec_capture_finish(void)
@@ -373,7 +393,7 @@ void rec_capture_submit(const int16_t *pcm, int n, const char *trigger,
         lb.cmd_id = lb.action = lb.room_id = lb.action_id = lb.param_id = -1;
     }
     s_stats.submitted++;
-    emit(buf, n, false, trigger, &lb, (uint32_t)(esp_timer_get_time() / 1000));
+    emit(buf, n, false, trigger, &lb, (uint32_t)(esp_timer_get_time() / 1000), false);
 }
 
 /* ---------- 配置与统计 ---------- */

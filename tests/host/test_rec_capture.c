@@ -60,6 +60,11 @@ static rec_clip_t *take(void)
     memmove(g_clips, g_clips + 1, (--g_n) * sizeof(g_clips[0]));
     return c;
 }
+/* 只看队首，不取出（用于收段后、mark 前核对默认标签）。 */
+static rec_clip_t *peek(void)
+{
+    return g_n ? g_clips[0] : NULL;
+}
 
 /* ---------- 信号与断言辅助 ---------- */
 static void tone(int16_t *p, int n)
@@ -330,6 +335,39 @@ static void t12_mark_label(void)
     rec_clip_free(c);
 }
 
+static void t12b_mark_after_finalize(void)
+{
+    /* 现场时序：识别（阻塞）期间采集 VAD 已自动收段入队，结果回来后才 mark。
+     * 此时段已 s_active=false，mark 必须回写已入队 clip 的标签。 */
+    rec_capture_begin("hiesp");
+    tap_tone_ms(300);
+    tap_silence_ms(800);                          /* 尾静音判停，自动收段入队 */
+    CHECK(!rec_capture_active(), "静音判停后应已收段");
+
+    rec_clip_t *c = peek();
+    CHECK(c != NULL, "clip 已入队");
+    if (!c) return;
+    /* 封盘时还是默认标签：未识别 */
+    CHECK(!c->label.recognized, "封盘默认应为拒识");
+
+    rec_label_t lb = make_label(1);
+    strcpy(lb.mn_text, "can ting deng she zhi cheng bai guang");
+    strcpy(lb.room, "can ting");
+    lb.action = 8; lb.arg = 1; lb.cmd_id = -1;
+    rec_capture_mark(&lb);                         /* 结果回来：回写已入队段 */
+
+    c = take();
+    CHECK(c != NULL, "取出入队 clip");
+    if (!c) return;
+    CHECK(c->label.recognized &&
+          strcmp(c->label.room, "can ting") == 0 &&
+          c->label.action == 8 && c->label.arg == 1 &&
+          strcmp(c->label.mn_text, "can ting deng she zhi cheng bai guang") == 0,
+          "mark 应回写已入队 clip 的识别标签");
+    check_id(c);
+    rec_clip_free(c);
+}
+
 static void t13_disable_finalizes_and_noop(void)
 {
     static int16_t pcm[1600];
@@ -360,11 +398,11 @@ static void t14_stats_and_leaks(void)
     rec_capture_stats_t st;
     rec_capture_get_stats(&st);
     CHECK(st.submitted == 4, "submitted=%u want 4", st.submitted);
-    CHECK(st.captured == 7, "captured=%u want 7", st.captured);
+    CHECK(st.captured == 8, "captured=%u want 8", st.captured);
     CHECK(st.dropped_short == 3, "dropped_short=%u want 3", st.dropped_short);
     CHECK(st.dropped_policy == 1, "dropped_policy=%u want 1", st.dropped_policy);
     CHECK(st.alloc_fail == 0, "alloc_fail=%u", st.alloc_fail);
-    CHECK(g_expect_seq == 10, "累计出段=%u want 10", g_expect_seq);
+    CHECK(g_expect_seq == 11, "累计出段=%u want 11", g_expect_seq);
     CHECK(g_n == 0, "sink 无遗留 clip");
     CHECK(g_host_heap_live == 1, "heap 存活块=%zu want 1（仅 pre-roll 常驻）",
           g_host_heap_live);
@@ -424,6 +462,7 @@ int main(int argc, char **argv)
     RUN(t10_finish_forced_dev_ms);
     RUN(t11_begin_restarts_previous);
     RUN(t12_mark_label);
+    RUN(t12b_mark_after_finalize);
     RUN(t13_disable_finalizes_and_noop);
     RUN(t14_stats_and_leaks);
     if (dump_dir) t15_dump_fixtures(dump_dir);

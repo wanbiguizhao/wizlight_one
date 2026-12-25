@@ -97,7 +97,9 @@ void rec_capture_begin(const char *trigger);
 /* 当前是否在截取（主循环据此在命令窗口内续段）。 */
 bool rec_capture_active(void);
 
-/* 给当前段打识别预标注（MultiNet 命中 / ncnn 出段后调用）。 */
+/* 给当前段打识别预标注（MultiNet 命中 / ncnn 出段后调用）。
+ * 若段已被采集 VAD 收段入队（识别结果回来晚于封盘），标签回写该已入队 clip；
+ * 否则写入在途段，收段时随封盘拷贝。 */
 void rec_capture_mark(const rec_label_t *label);
 
 /* 强制收段（命令窗口超时等）。 */
